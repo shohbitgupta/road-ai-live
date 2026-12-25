@@ -111,10 +111,11 @@ The ontology (7.3) lists only `ACTIVE → INTERRUPTED`; the app also allows `PAU
 | Post-processing | Benchmark `Postprocess.kt` (copied), then mapping back to the frame | `ParityTest`: the same 37 boxes as P1 from the same raw model output, on 12 real test images |
 | Records and ids | Same fields, envelope and id scheme as `edge/roadai_edge/records.py` | `RecordsTest`: `model_version_id` equals P1's |
 
-Not yet checked on the phone:
+First run on the Galaxy M35 (2026-12-25, indoors, two sessions of 18 s and 10 s, phone cool):
 
-- **Box alignment.** Preview and model both use 16:9 frames, so boxes should line up with the picture. Check that boxes sit on the damage.
-- **Sensor timestamps.** Whether the M35 stamps frames on the clock the app expects. `run.json` and the frame events show `SENSOR_CLOCK` or `RECEIVE_CLOCK`.
+- **Speed:** 15.0 and 13.8 frames per second with camera and preview running. The model took 61–68 ms per frame (p50), about 10–15 ms more than in the model-only benchmark (52.6 ms), because the camera and preview share the CPU. The camera delivers 30 FPS; the app processes about every second frame.
+- **Timestamps:** every frame was stamped by the sensor clock (`SENSOR_CLOCK`). A frame reaches the app about 115–125 ms after capture, and its boxes appear about 65 ms later. GPS matching (P4) must use the capture time, which the events record.
+- **Still to check:** box alignment on screen (snapshots are drawn on the model's own frame, so they cannot show it), speed over a 10-minute drive in a warm car, and accuracy on real roads. Indoors, the model marks wall scratches and bedsheet patterns as cracks: it has only ever seen roads.
 
 Android pre-processing (Canvas scaling) is not pixel-identical to OpenCV's, so phone confidence scores can differ slightly from P1's on the same frame.
 
