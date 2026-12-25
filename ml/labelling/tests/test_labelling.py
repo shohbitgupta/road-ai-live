@@ -62,8 +62,9 @@ def choices(name, values):
     return {"id": name, "type": "choices", "from_name": name, "to_name": "image", "value": {"choices": values}}
 
 
-def task(iid, *annotations):
-    return {"id": hash(iid) % 1000, "data": {"item_id": iid, "image": f"/data/local-files/?d=x/images/{iid}.jpg"},
+def task(iid, *annotations, outing="outing"):
+    return {"id": hash(iid) % 1000,
+            "data": {"item_id": iid, "outing": outing, "image": f"/data/local-files/?d={outing}/images/{iid}.jpg"},
             "annotations": list(annotations), "predictions": []}
 
 
@@ -133,6 +134,14 @@ class ExportTest(unittest.TestCase):
         self.assertTrue(s["frames"]["b"]["background_for_4cls"])
         self.assertEqual(json.loads((out / "labels.json").read_text())["frames"]["c"]["status"], "skipped")
         self.assertIn("val: images", (out / "train_4cls" / "dataset.yaml").read_text())
+
+    def test_other_outings_passed_over(self):
+        s = self.run_export([task("a", ann([rect("D40", 10, 10, 20, 20)])),
+                             task("zz", ann([rect("D40", 0, 0, 5, 5)]), outing="other_outing"),
+                             task("a", ann([]), outing="other_outing")])  # same id in another outing: no clash
+        self.assertEqual(s["tasks_from_other_outings"], {"other_outing": 2})
+        self.assertEqual(s["frames"]["a"]["status"], "labelled")
+        self.assertFalse((self.ds / "labelled" / "labels" / "zz.txt").exists())
 
     def test_tiny_box_dropped_with_warning(self):
         s = self.run_export([task("a", ann([rect("D40", 10, 10, 0.4, 20)]))])

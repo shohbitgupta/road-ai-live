@@ -19,8 +19,9 @@ In Label Studio: Export -> JSON. The dataset folder is the one prepare_field_dat
                           group and goes wholly to training or wholly to testing (README.md)
 
 Only frames with a submitted annotation are exported. Frames marked "skip: unusable" are recorded in
-labels.json and left out of train_4cls. The export file is read, never trusted for paths: frames are found
-by their item id in the dataset's manifest.json.
+labels.json and left out of train_4cls. One Label Studio project can hold several outings: tasks from other
+outings are passed over, so run this once per outing with the same export. The export file is read, never
+trusted for paths: frames are found by their item id in the dataset's manifest.json.
 """
 
 from __future__ import annotations
@@ -110,8 +111,13 @@ def export(export_file: Path, dataset: Path) -> dict:
 
     frames, warnings, seen = {}, [], set()
     counts = Counter()
+    other_outings = Counter()
     for task in tasks:
-        iid = (task.get("data") or {}).get("item_id")
+        data = task.get("data") or {}
+        if data.get("outing") != manifest.get("name"):
+            other_outings[str(data.get("outing"))] += 1
+            continue
+        iid = data.get("item_id")
         if iid not in items:
             raise ExportError(f"task {task.get('id')}: item id {iid!r} is not in {dataset / 'manifest.json'}")
         if iid in seen:
@@ -187,6 +193,7 @@ def export(export_file: Path, dataset: Path) -> dict:
         classes=CODES,
         train_4cls_classes=TRAINED,
         counts=dict(sorted(counts.items())),
+        tasks_from_other_outings=dict(sorted(other_outings.items())),
         warnings=warnings,
         frames=dict(sorted(frames.items())),
     )
@@ -208,6 +215,8 @@ def main(argv=None) -> int:
     print(f"Labelled {c.get('labelled', 0)}, skipped {c.get('skipped', 0)}, "
           f"not labelled yet {c.get('not labelled', 0)}")
     print("Boxes: " + (", ".join(f"{k[4:]} {v}" for k, v in c.items() if k.startswith("box:")) or "none"))
+    if s["tasks_from_other_outings"]:
+        print("Passed over (other outings): " + ", ".join(f"{k} {v}" for k, v in s["tasks_from_other_outings"].items()))
     for w in s["warnings"]:
         print(f"warning: {w}")
     print(f"Output: {a.dataset.expanduser() / 'labelled'}")

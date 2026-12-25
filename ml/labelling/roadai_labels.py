@@ -23,7 +23,8 @@ CODES = [code for code, *_ in LABELS]
 CLASS_ID = {code: i for i, code in enumerate(CODES)}
 TRAINED = ["D00", "D10", "D20", "D40"]  # what the current model learns (taxonomy rdd2022-4cls-v1)
 IGNORE = "ignore"
-CONDITIONS = ["night", "mud", "wet", "construction_zone", "unpaved", "blurry", "people_visible"]
+# Stored as text, so new conditions can be added anywhere; append them to keep the interface familiar.
+CONDITIONS = ["night", "mud", "wet", "construction_zone", "unpaved", "blurry", "people_visible", "paver_tiles"]
 SKIP = "skip: unusable"
 
 

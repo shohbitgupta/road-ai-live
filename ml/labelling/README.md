@@ -29,12 +29,20 @@ Ids are fixed: new labels are only ever added at the end, so old label files kee
 | 5 | `open_gap` | an edge is broken, a corner has a gap, or a joint between concrete slabs has opened | a plain sealed joint is not a gap |
 | 6 | `ignore` | you cannot tell what an area is: mud covers the surface, it is too dark, or motion blur hides it | use it sparingly, never for normal road. For training, these areas are painted grey |
 
+On **paver tiles** (tiled streets and footpaths):
+
+- Missing or broken-out tiles that leave a hole: `D40`, one box per hole.
+- An open gap along drain slabs or a kerb: `open_gap`.
+- Joints between tiles are **not** cracks. Do not box a single cracked tile that is still in place.
+- Drain covers, manhole covers, open drains and loose rubble are not damage, so do not box them.
+
 Box rules:
 
 - Draw tight boxes around what you can see. If a defect runs off the edge of the frame, box the part in the frame.
 - If you cannot tell what something is at full zoom, use `ignore` or leave it unboxed. Do not guess.
 - Under **Conditions**, tick everything that applies: `night`, `mud`, `wet`, `construction_zone`, `unpaved`,
-  `blurry`, `people_visible`. Later these let you measure accuracy by condition, for example night vs day.
+  `blurry`, `people_visible`, `paver_tiles`. Later these let you measure accuracy by condition, for example
+  night vs day, or asphalt vs tiles.
 - Choose **skip: unusable** when nothing useful shows: the dashboard, the sky, or a fully blurred frame.
 - Starting boxes come from the current model and are often wrong, especially at night. Delete the wrong
   ones, fix the rest, and add what it missed. Then **Submit**.
@@ -85,6 +93,12 @@ is installed in its own environment, and the script tells you how to install it 
 4. **Import** → upload `~/Downloads/roadai_field/<name>/label_studio/tasks.json`. This adds every frame with
    its starting boxes.
 
+Several outings can share one project, which is easier to work through:
+
+- Create the project once.
+- For each outing, add one Local files storage (its `images` folder) and import its `tasks.json`.
+- Every outing writes the same `config.xml`, so use any one of them.
+
 **5. Label.** Open each frame, fix the boxes, tick the conditions, and **Submit**. Labels are saved in
 `~/Downloads/roadai_field/label_studio_data/`, so you can stop and continue later.
 
@@ -104,7 +118,9 @@ This writes `<dataset>/labelled/`:
 | `labels.json` | Each frame's status (labelled, skipped or not labelled), its conditions and box counts. |
 | `train_4cls/` | What the current model can learn from: `D00`–`D40` only. `ignore` areas are painted grey, the same colour Ultralytics pads with. Frames that show only breakers or gaps stay in as background examples, so the model learns that these are not potholes. Includes a `dataset.yaml`. |
 
-You can run the export again at any time. It rebuilds `labelled/` from the latest export.
+You can run the export again at any time. It rebuilds `labelled/` from the latest export. If the project
+holds several outings, use the same export file and run the command once per outing (`--dataset` each
+time). Frames from the other outings are passed over.
 
 ## Using a small dataset
 
@@ -131,6 +147,9 @@ glare, a puddle hiding a pothole, or mud on a road; only real frames show those 
 
 - **Video from WhatsApp** is cut down to about 480×850 px and heavily compressed. When you can, copy the
   original files with `adb pull` or USB: small cracks survive only in the originals.
+- **Tiled surfaces** look nothing like the asphalt the model learnt from, and photos taken while standing look
+  down at the surface from close by, unlike the view from a car. Tag them `paver_tiles` and test on them
+  separately before deciding to train on them.
 - Photos sent through WhatsApp lose the time and place they were taken, so each outing is one group (step 2
   in [Using a small dataset](#using-a-small-dataset)).
 - **Thresholds** in `prepare_field_data.py` were set from the first night outing:
