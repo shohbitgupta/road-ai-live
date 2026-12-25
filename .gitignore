@@ -18,6 +18,10 @@ mobile/benchmark/results/
 # INT8 vs FP32 reports from ml/eval/evaluate_onnx.py
 ml/eval/results/
 
+# Edge agent run outputs (events, annotated video and frames): may show people and number plates
+edge/runs/
+edge/.venv/
+
 # Android / Gradle
 .gradle/
 .kotlin/

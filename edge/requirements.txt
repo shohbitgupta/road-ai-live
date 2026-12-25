@@ -1,0 +1,5 @@
+# RoadAI edge agent (P1). Tested 2026-12-25 with numpy 2.5.5, opencv-python 5.1.0, onnxruntime 1.32.0, Python 3.13.
+# ml/.venv already has all of these. The parity test (tests/test_parity.py) also needs ml/speed_check/requirements.txt.
+numpy>=1.26
+opencv-python>=4.9
+onnxruntime>=1.20
