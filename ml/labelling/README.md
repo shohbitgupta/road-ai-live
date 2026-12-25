@@ -79,25 +79,25 @@ ml/labelling/start_label_studio.sh       # open http://127.0.0.1:8080
 The first time, sign up with any email and password: the account lives only on this computer. Label Studio
 is installed in its own environment, and the script tells you how to install it if it is missing.
 
-**4. Create a project for the outing** (once per outing):
+**4. Set up a project** (steps for Label Studio 1.23). One project can hold all outings.
 
-1. **Create Project**. Name it after the outing, for example `whatsapp_2026-12-25`.
-2. **Labeling Setup** → **Custom template** → **Code**. Paste the contents of
-   `~/Downloads/roadai_field/<name>/label_studio/config.xml`, then **Save**.
-3. Open the project's **Settings** → **Cloud Storage** → **Add Source Storage**:
-   - Storage type: **Local files**.
-   - Absolute local path: `/Users/<you>/Downloads/roadai_field/<name>/images`.
-   - Turn on **Treat every bucket object as a source file**.
-   - **Add Storage**.
-   - Do **not** press **Sync**: that would add the frames a second time, without the starting boxes.
-4. **Import** → upload `~/Downloads/roadai_field/<name>/label_studio/tasks.json`. This adds every frame with
-   its starting boxes.
+1. **Create Project** with any name, for example `road-pothole-ai`.
+2. **Settings** → **Labeling Interface** → **Code**. Replace everything with the contents of
+   `~/Downloads/roadai_field/<name>/label_studio/config.xml`, then **Save**. Every outing writes the same
+   file. To copy it: `pbcopy < ~/Downloads/roadai_field/<name>/label_studio/config.xml`.
+3. **Settings** → **Cloud Storage** → **Add Source Storage**. This only lets Label Studio show the frames:
+   - Provider: **Local Files** → **Next**.
+   - Storage Title: the outing name. Absolute local path: `/Users/<you>/Downloads/roadai_field/<name>/images`.
+     **Test Connection** → **Next**.
+   - Import method: **Files** → **Next**.
+   - Press **Save**, not **Save & Sync**. Syncing would add every frame a second time, without the starting
+     boxes.
+4. Open the project → **Import** → upload `~/Downloads/roadai_field/<name>/label_studio/tasks.json` →
+   **Import**. This adds every frame with its starting boxes and conditions.
+5. **Settings** → **Annotation** → **Prelabeling**: turn on **Use predictions to prelabel tasks**, choose
+   `rdd_yolo11n_416_fp32.onnx 849629ed`, and **Save**. Without this, the starting boxes stay hidden.
 
-Several outings can share one project, which is easier to work through:
-
-- Create the project once.
-- For each outing, add one Local files storage (its `images` folder) and import its `tasks.json`.
-- Every outing writes the same `config.xml`, so use any one of them.
+For each later outing, repeat steps 3 and 4 only: one storage and one import per outing.
 
 **5. Label.** Open each frame, fix the boxes, tick the conditions, and **Submit**. Labels are saved in
 `~/Downloads/roadai_field/label_studio_data/`, so you can stop and continue later.
