@@ -1,0 +1,152 @@
+# Labelling field data
+
+These tools turn photos and videos from the phone into labelled frames for training and testing. They cover
+night drives, mud and construction roads, speed breakers and broken road edges: the conditions RDD2022 does
+not cover well.
+
+| File | What it does |
+| --- | --- |
+| [prepare_field_data.py](prepare_field_data.py) | Photos and videos in, frames to label out. It drops frames that are too dark, too blurred or repeats. It adds the model's boxes as starting labels and writes the Label Studio files and a preview page. |
+| [start_label_studio.sh](start_label_studio.sh) | Starts Label Studio. Only this computer can reach it, and it sends nothing out. |
+| [export_labels.py](export_labels.py) | Label Studio export in, YOLO labels out: all 7 labels, plus a 4-class set the current model can use. |
+| [roadai_labels.py](roadai_labels.py) | The label set, shared by all three. |
+
+**Privacy:** frames can show people and number plates, so everything stays outside the repository, in
+`~/Downloads/roadai_field/`. Each frame is re-encoded without its metadata, so no GPS and no camera details.
+Do not upload these frames to any online service.
+
+## Labels
+
+Ids are fixed: new labels are only ever added at the end, so old label files keep their meaning.
+
+| Id | Label | Box it when | Notes |
+| --- | --- | --- | --- |
+| 0 | `D00` longitudinal crack | a crack runs along the road | |
+| 1 | `D10` transverse crack | a crack runs across the road | |
+| 2 | `D20` alligator crack | connected cracks form a net | one box around the whole cracked area |
+| 3 | `D40` pothole | a hole has depth, also when it is filled with water or mud, and also at the road edge or a corner | box the hole itself, not the wet area around it; one box per hole; if holes merge, one box |
+| 4 | `speed_breaker` | a speed breaker (hump or strip) | **not damage.** It is labelled so the model learns it is not a pothole. A pothole on a breaker gets its own `D40` box as well |
+| 5 | `open_gap` | an edge is broken, a corner has a gap, or a joint between concrete slabs has opened | a plain sealed joint is not a gap |
+| 6 | `ignore` | you cannot tell what an area is: mud covers the surface, it is too dark, or motion blur hides it | use it sparingly, never for normal road. For training, these areas are painted grey |
+
+Box rules:
+
+- Draw tight boxes around what you can see. If a defect runs off the edge of the frame, box the part in the frame.
+- If you cannot tell what something is at full zoom, use `ignore` or leave it unboxed. Do not guess.
+- Under **Conditions**, tick everything that applies: `night`, `mud`, `wet`, `construction_zone`, `unpaved`,
+  `blurry`, `people_visible`. Later these let you measure accuracy by condition, for example night vs day.
+- Choose **skip: unusable** when nothing useful shows: the dashboard, the sky, or a fully blurred frame.
+- Starting boxes come from the current model and are often wrong, especially at night. Delete the wrong
+  ones, fix the rest, and add what it missed. Then **Submit**.
+
+## Steps
+
+**1. Get the files onto this computer.** Use the photos and videos as they are (WhatsApp, `adb pull`, or a
+USB copy) and put them in one folder, for example `~/Downloads/data_set_whatsapp_roads/`. Prepare each
+outing (one drive or walk) separately.
+
+**2. Prepare the frames** (about 10 seconds for a few minutes of video):
+
+```bash
+ml/.venv/bin/python ml/labelling/prepare_field_data.py \
+    --source ~/Downloads/data_set_whatsapp_roads --name whatsapp_2026-12-25 --tags night
+```
+
+Options:
+
+- `--every 1.0`: seconds between video frames.
+- `--tags`: conditions ticked in advance on every frame.
+- `--conf 0.25`: confidence threshold for the starting boxes.
+
+The output is `~/Downloads/roadai_field/<name>/`: `images/`, `prelabels/`, `rejected/`, `manifest.json`,
+`label_studio/` and `preview.html`. Open `preview.html` in a browser to see every frame, with the model's
+boxes and the frames that were left out.
+
+**3. Start Label Studio:**
+
+```bash
+ml/labelling/start_label_studio.sh       # open http://127.0.0.1:8080
+```
+
+The first time, sign up with any email and password: the account lives only on this computer. Label Studio
+is installed in its own environment, and the script tells you how to install it if it is missing.
+
+**4. Create a project for the outing** (once per outing):
+
+1. **Create Project**. Name it after the outing, for example `whatsapp_2026-12-25`.
+2. **Labeling Setup** → **Custom template** → **Code**. Paste the contents of
+   `~/Downloads/roadai_field/<name>/label_studio/config.xml`, then **Save**.
+3. Open the project's **Settings** → **Cloud Storage** → **Add Source Storage**:
+   - Storage type: **Local files**.
+   - Absolute local path: `/Users/<you>/Downloads/roadai_field/<name>/images`.
+   - Turn on **Treat every bucket object as a source file**.
+   - **Add Storage**.
+   - Do **not** press **Sync**: that would add the frames a second time, without the starting boxes.
+4. **Import** → upload `~/Downloads/roadai_field/<name>/label_studio/tasks.json`. This adds every frame with
+   its starting boxes.
+
+**5. Label.** Open each frame, fix the boxes, tick the conditions, and **Submit**. Labels are saved in
+`~/Downloads/roadai_field/label_studio_data/`, so you can stop and continue later.
+
+**6. Export and convert.** In the project, **Export** → **JSON** → **Export**. Then:
+
+```bash
+ml/.venv/bin/python ml/labelling/export_labels.py \
+    --export ~/Downloads/project-1-at-<date>.json \
+    --dataset ~/Downloads/roadai_field/whatsapp_2026-12-25
+```
+
+This writes `<dataset>/labelled/`:
+
+| Path | Contents |
+| --- | --- |
+| `labels/<id>.txt` | Every box, ids 0–6. This is the full record to keep. |
+| `labels.json` | Each frame's status (labelled, skipped or not labelled), its conditions and box counts. |
+| `train_4cls/` | What the current model can learn from: `D00`–`D40` only. `ignore` areas are painted grey, the same colour Ultralytics pads with. Frames that show only breakers or gaps stay in as background examples, so the model learns that these are not potholes. Includes a `dataset.yaml`. |
+
+You can run the export again at any time. It rebuilds `labelled/` from the latest export.
+
+## Using a small dataset
+
+A few hundred frames from one or two outings are too few to train on alone, but they still help:
+
+1. **Test first.** Score the current model and each new model on the labelled frames. This shows how they do at
+   night and in mud, which the RDD2022 test set cannot show. `train_4cls/dataset.yaml` works directly with
+   `yolo val`.
+2. **Keep each outing on one side.** Frames from one video, or one evening's photos, look alike. If some
+   go to training and others to testing, the test score is too high. `manifest.json` names each frame's
+   outing: put a whole outing in training or a whole outing in testing.
+3. **Train once there are three or more outings.** Train on all but one outing, test on the one held out,
+   and add the training outings to RDD2022 with each frame listed 3–5 times. Ultralytics keeps repeated
+   lines in a list file, so a small set is not drowned out by 31,600 RDD2022 images.
+4. **Keep collecting.** The app's **Save clean frames** option saves one raw frame a second with starting
+   boxes. It is the easiest way to get more frames from real drives.
+
+**Augmentation** cannot replace this. Training already flips images and varies brightness, colour and
+scale, and it builds mosaics. That helps the model cope with small changes. But it cannot create headlight
+glare, a puddle hiding a pothole, or mud on a road; only real frames show those (decision D2 in
+[docs/](../../docs/RoadAI_Live_Design_Decisions.md)).
+
+## Notes
+
+- **Video from WhatsApp** is cut down to about 480×850 px and heavily compressed. When you can, copy the
+  original files with `adb pull` or USB: small cracks survive only in the originals.
+- Photos sent through WhatsApp lose the time and place they were taken, so each outing is one group (step 2
+  in [Using a small dataset](#using-a-small-dataset)).
+- **Thresholds** in `prepare_field_data.py` were set from the first night outing:
+  - mean brightness under 25 means too dark;
+  - Laplacian variance under 8 at 640 px means too blurred, and under 15 the frame is pre-ticked `blurry`.
+  
+  Frames left out are kept in `rejected/`, so you can check them.
+
+## Tests
+
+```bash
+ml/.venv/bin/python -m unittest discover -s ml/labelling/tests
+```
+
+These cover:
+
+- the fixed label ids and the Label Studio interface;
+- box conversion, using the same YOLO line format as the app and the edge agent;
+- the export: which annotation is used, skipped frames, grey `ignore` areas, background frames, and rejection of unknown items and labels.
