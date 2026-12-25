@@ -17,14 +17,19 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import export_labels  # noqa: E402
-from roadai_labels import CODES, CONDITIONS, SKIP, TRAINED, label_config_xml, ls_to_yolo, yolo_line, yolo_to_ls  # noqa: E402
+from roadai_labels import (BACKGROUND_FOR_4CLS, CODES, CONDITIONS, GREY_FOR_4CLS, SKIP, TRAINED,  # noqa: E402
+                           label_config_xml, ls_to_yolo, yolo_line, yolo_to_ls)
 
 
 class LabelSetTest(unittest.TestCase):
     def test_ids_are_fixed(self):
         # Ids are stored in label files: changing an existing position would silently relabel old data.
         self.assertEqual(CODES[:4], TRAINED)
-        self.assertEqual(CODES, ["D00", "D10", "D20", "D40", "speed_breaker", "open_gap", "ignore"])
+        self.assertEqual(CODES, ["D00", "D10", "D20", "D40", "speed_breaker", "open_gap", "ignore", "broken_area"])
+
+    def test_every_label_has_a_4_class_rule(self):
+        groups = [TRAINED, BACKGROUND_FOR_4CLS, GREY_FOR_4CLS]
+        self.assertEqual(sorted(c for g in groups for c in g), sorted(CODES))
 
     def test_config_lists_every_label_and_condition(self):
         root = ET.fromstring(label_config_xml())
@@ -142,6 +147,27 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(s["tasks_from_other_outings"], {"other_outing": 2})
         self.assertEqual(s["frames"]["a"]["status"], "labelled")
         self.assertFalse((self.ds / "labelled" / "labels" / "zz.txt").exists())
+
+    def test_broken_area_and_open_gap_greyed_but_pothole_inside_kept(self):
+        self.run_export([task("a", ann([rect("broken_area", 0, 0, 80, 100, "b"), rect("D40", 10, 20, 20, 30, "p"),
+                                        rect("open_gap", 85, 0, 15, 50, "o")]))])
+        out = self.ds / "labelled"
+        self.assertEqual((out / "labels" / "a.txt").read_text().splitlines(), [
+            "7 0.400000 0.500000 0.800000 1.000000",
+            "3 0.200000 0.350000 0.200000 0.300000",
+            "5 0.925000 0.250000 0.150000 0.500000",
+        ])
+        self.assertEqual((out / "train_4cls" / "labels" / "a.txt").read_text(),
+                         "3 0.200000 0.350000 0.200000 0.300000\n")
+        with Image.open(out / "train_4cls" / "images" / "a.jpg") as im:
+            broken = im.getpixel((120, 80))    # broken area outside the pothole (x 0-160)
+            gap = im.getpixel((190, 20))       # open gap (x 170-200, y 0-50)
+            pothole = im.getpixel((40, 35))    # pothole (x 20-60, y 20-50) inside the broken area
+            right = im.getpixel((190, 90))     # nothing there
+        for px in (broken, gap):
+            self.assertTrue(all(abs(v - 114) <= 3 for v in px), px)
+        self.assertGreater(pothole[0], 150)
+        self.assertGreater(right[0], 150)
 
     def test_tiny_box_dropped_with_warning(self):
         s = self.run_export([task("a", ann([rect("D40", 10, 10, 0.4, 20)]))])

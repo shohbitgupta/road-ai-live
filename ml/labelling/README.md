@@ -24,14 +24,20 @@ Ids are fixed: new labels are only ever added at the end, so old label files kee
 | 0 | `D00` longitudinal crack | a crack runs along the road | |
 | 1 | `D10` transverse crack | a crack runs across the road | |
 | 2 | `D20` alligator crack | connected cracks form a net | one box around the whole cracked area |
-| 3 | `D40` pothole | a hole has depth, also when it is filled with water or mud, and also at the road edge or a corner | box the hole itself, not the wet area around it; one box per hole; if holes merge, one box |
+| 3 | `D40` pothole | a hole has depth, also when it is filled with water or mud, and also at the road edge or a corner | box the hole itself, not the wet area around it; one box per hole; if a few holes merge, one box. Larger than about 1 m across: `broken_area` |
 | 4 | `speed_breaker` | a speed breaker (hump or strip) | **not damage.** It is labelled so the model learns it is not a pothole. A pothole on a breaker gets its own `D40` box as well |
 | 5 | `open_gap` | an edge is broken, a corner has a gap, or a joint between concrete slabs has opened | a plain sealed joint is not a gap |
-| 6 | `ignore` | you cannot tell what an area is: mud covers the surface, it is too dark, or motion blur hides it | use it sparingly, never for normal road. For training, these areas are painted grey |
+| 6 | `ignore` | you cannot tell what an area is: mud covers the surface, it is too dark, or motion blur hides it | use it sparingly, never for normal road |
+| 7 | `broken_area` large broken area | the surface is broken or missing over a large area, about 1 m across or more (3–4 tiles), often ragged or running along the street | one box around all of it, including covers or rubble inside. A clearly deeper hole inside also gets its own `D40` box |
+
+Key **8** picks `broken_area`. The current model knows only `D00`–`D40`. For its training set, `open_gap`,
+`ignore` and `broken_area` areas are painted grey, and `speed_breaker` stays in as an example of what is not a
+pothole. All labels are kept in full for a later model that learns them.
 
 On **paver tiles** (tiled streets and footpaths):
 
 - Missing or broken-out tiles that leave a hole: `D40`, one box per hole.
+- Tiles missing over a large area (more than 3–4 tiles across): one `broken_area` box around all of it.
 - An open gap along drain slabs or a kerb: `open_gap`.
 - Joints between tiles are **not** cracks. Do not box a single cracked tile that is still in place.
 - Drain covers, manhole covers, open drains and loose rubble are not damage, so do not box them.
@@ -116,7 +122,7 @@ This writes `<dataset>/labelled/`:
 | --- | --- |
 | `labels/<id>.txt` | Every box, ids 0–6. This is the full record to keep. |
 | `labels.json` | Each frame's status (labelled, skipped or not labelled), its conditions and box counts. |
-| `train_4cls/` | What the current model can learn from: `D00`–`D40` only. `ignore` areas are painted grey, the same colour Ultralytics pads with. Frames that show only breakers or gaps stay in as background examples, so the model learns that these are not potholes. Includes a `dataset.yaml`. |
+| `train_4cls/` | What the current model can learn from: `D00`–`D40` only. Open gaps, large broken areas and `ignore` areas are painted grey, the same colour Ultralytics pads with, so the model is neither rewarded nor punished there; a `D40` box inside a broken area stays visible. Speed breakers stay in, unlabelled, so the model learns that they are not potholes. Includes a `dataset.yaml`. |
 
 You can run the export again at any time. It rebuilds `labelled/` from the latest export. If the project
 holds several outings, use the same export file and run the command once per outing (`--dataset` each
@@ -168,4 +174,4 @@ These cover:
 
 - the fixed label ids and the Label Studio interface;
 - box conversion, using the same YOLO line format as the app and the edge agent;
-- the export: which annotation is used, skipped frames, grey `ignore` areas, background frames, and rejection of unknown items and labels.
+- the export: which annotation is used, skipped frames, grey areas (with a pothole inside kept visible), background frames, and rejection of unknown items and labels.

@@ -7,14 +7,15 @@
 In Label Studio: Export -> JSON. The dataset folder is the one prepare_field_data.py wrote. Writes
 <dataset>/labelled/:
 
-    labels/<id>.txt       every box, all 7 label ids (classes.txt); the full record to keep
+    labels/<id>.txt       every box, every label id (classes.txt); the full record to keep
     classes.txt
     labels.json           per frame: labelled / skipped / not labelled, conditions, box counts
     train_4cls/           what the current 4-class model can use:
-        images/<id>.jpg   "ignore" areas painted grey, so the model is neither rewarded nor punished there
-        labels/<id>.txt   D00, D10, D20, D40 only (ids 0-3). Speed breakers and open gaps are left out, so
-                          frames showing only those are background examples: the model learns not to call
-                          them potholes
+        labels/<id>.txt   D00, D10, D20, D40 only (ids 0-3)
+        images/<id>.jpg   open gaps, large broken areas and "ignore" areas painted grey: the model has no
+                          class for them, so it is neither rewarded nor punished there. Boxes it does learn
+                          (a D40 inside a broken area) stay visible. Speed breakers are left as they are and
+                          unlabelled, so the model learns they are not potholes
         dataset.yaml      for Ultralytics; train, val and test all name images/, because one outing is one
                           group and goes wholly to training or wholly to testing (README.md)
 
@@ -39,7 +40,8 @@ from PIL import Image, ImageDraw
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from roadai_labels import CLASS_ID, CODES, CONDITIONS, IGNORE, SKIP, TRAINED, ls_to_yolo, yolo_line  # noqa: E402
+from roadai_labels import (CLASS_ID, CODES, CONDITIONS, GREY_FOR_4CLS, IGNORE, SKIP, TRAINED,  # noqa: E402
+                           ls_to_yolo, yolo_line)
 
 IGNORE_GREY = (114, 114, 114)  # the colour Ultralytics pads images with
 JPEG_QUALITY = 95
@@ -149,19 +151,23 @@ def export(export_file: Path, dataset: Path) -> dict:
         (out / "labels" / f"{iid}.txt").write_text(
             "".join(yolo_line(CLASS_ID[c], *ls_to_yolo(v)) for c, v, _ in kept))
 
+        grey_rects = [r for c, _, r in kept if c in GREY_FOR_4CLS]
         ignore_rects = [r for c, _, r in kept if c == IGNORE]
         trained = [(c, v, r) for c, v, r in kept if c in TRAINED]
         for c, _, r in trained:
             if any(overlap(r, g) > 0.5 for g in ignore_rects):
-                warnings.append(f"{iid}: a {c} box is mostly inside an ignore area; it was greyed out too")
+                warnings.append(f"{iid}: a {c} box is mostly inside an ignore area: check which one is right")
         src = dataset / "images" / f"{iid}.jpg"
         dst = out / "train_4cls" / "images" / f"{iid}.jpg"
-        if ignore_rects:
+        if grey_rects:
             with Image.open(src) as im:
                 im = im.convert("RGB")
+                original = im.copy()
                 draw = ImageDraw.Draw(im)
-                for r in ignore_rects:
+                for r in grey_rects:
                     draw.rectangle((r[0], r[1], r[2] - 1, r[3] - 1), fill=IGNORE_GREY)
+                for _, _, r in trained:  # what the model learns from stays visible, e.g. a D40 in a broken area
+                    im.paste(original.crop(r), r[:2])
                 im.save(dst, quality=JPEG_QUALITY)
         else:
             shutil.copyfile(src, dst)
