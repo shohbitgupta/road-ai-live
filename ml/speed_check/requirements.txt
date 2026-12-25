@@ -1,0 +1,6 @@
+# Speed-check export tools. Tested 2026-12-20 with: ultralytics 8.4.250, onnx 1.24.0,
+# onnxruntime 1.32.0, onnxslim 0.1.101, torch 2.16.0, Python 3.13 (Apple M2 Pro).
+ultralytics>=8.4,<9
+onnx>=1.17
+onnxruntime>=1.20
+onnxslim

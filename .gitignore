@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+
+# Python
+ml/.venv/
+__pycache__/
+*.pyc
+ml/speed_check/work/
+
+# Generated model artifacts: re-create with ml/speed_check/export_models.py
+*.onnx
+*.pt
+mobile/benchmark/app/src/main/assets/
+
+# Benchmark results pulled from the phone (keep the ones you want to share by moving them elsewhere)
+mobile/benchmark/results/
+
+# INT8 vs FP32 reports from ml/eval/evaluate_onnx.py
+ml/eval/results/
+
+# Android / Gradle
+.gradle/
+.kotlin/
+build/
+local.properties
+captures/
+.idea/
+*.iml

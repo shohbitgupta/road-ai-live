@@ -4,7 +4,7 @@
 
 RoadAI Live turns an Android phone mounted in a moving vehicle into a road inspection tool. The phone camera records the road, an on-device model detects damage, phone GPS supplies timestamped locations, and detection events are stored on the device and synced to a central backend when a network connection is available. Reviewers then confirm candidates and move them through a maintenance workflow.
 
-> **Status:** Architecture baseline. The repository currently holds the domain ontology ([RoadAI_Live_Final_Ontology_v1.0.md](RoadAI_Live_Final_Ontology_v1.0.md)), which every implementation component must map to. The mobile app, backend and model code are not yet in the repository.
+> **Status:** P0 baseline trained; MVP model chosen (YOLO11n, FP32, 416 px). The repository holds the domain ontology ([RoadAI_Live_Final_Ontology_v1.0.md](RoadAI_Live_Final_Ontology_v1.0.md)), which every implementation component must map to, the design decisions ([docs/](docs/)), the model speed check, training and evaluation code ([ml/](ml/)), and an Android benchmark app ([mobile/benchmark/](mobile/benchmark/)). The production mobile app and backend are not yet built.
 
 ---
 
@@ -19,6 +19,7 @@ RoadAI Live turns an Android phone mounted in a moving vehicle into a road inspe
 - [Planned technology stack](#planned-technology-stack)
 - [MVP scope](#mvp-scope)
 - [Repository layout](#repository-layout)
+- [Playbook: building an on-device vision model](#playbook-building-an-on-device-vision-model)
 - [Contributing](#contributing)
 
 ---
@@ -231,8 +232,23 @@ Targets for accuracy, latency, battery use and location quality will come from d
 ```text
 road-ai-live/
 ├── README.md                              # This file
-└── RoadAI_Live_Final_Ontology_v1.0.md     # Domain ontology (architecture baseline)
+├── RoadAI_Live_Final_Ontology_v1.0.md     # Domain ontology (architecture baseline)
+├── docs/                                  # Design decisions and trade-offs (Markdown + PDF)
+├── ml/
+│   ├── speed_check/                       # Export YOLO models to ONNX (FP32 + INT8), verify, copy into the app
+│   ├── training/                          # P0: Colab notebook to train on RDD2022 India
+│   └── eval/                              # Score the ONNX models on the test set (INT8 vs FP32, decision D10)
+└── mobile/
+    └── benchmark/                         # Android app: on-device speed check on the Galaxy M35
 ```
+
+**Done:**
+
+- On-device speed check on the Galaxy M35 ([mobile/benchmark/README.md](mobile/benchmark/README.md)).
+- P0 baseline training on RDD2022 India ([ml/training/README.md](ml/training/README.md)).
+- INT8 accuracy check ([ml/eval/](ml/eval/)): INT8 lost too much accuracy, so the MVP model is **YOLO11n in FP32 at 416 px**. It scores 43.4 AP50 on D00, D20 and D40 and held 15.8 FPS through a 10-minute sustained test on the M35 (19.0 FPS at the start). See decisions D9, D10 and D17 in [docs/](docs/RoadAI_Live_Design_Decisions.md).
+
+**MVP model settled:** YOLO11n, FP32, 416 px (decisions D9, D10 and D17 are all decided). Next phases: P1 (recorded-video detection) and P3 (the camera app), where the full app must hold 8 FPS in a car.
 
 Next engineering artifacts, as named in the ontology:
 
@@ -240,6 +256,108 @@ Next engineering artifacts, as named in the ontology:
 - API contracts
 - Database ERD (see the logical table inventory in [§21](RoadAI_Live_Final_Ontology_v1.0.md#21-suggested-relational-data-model))
 - Formal OWL 2 / SHACL files (see the validation strategy in [§23](RoadAI_Live_Final_Ontology_v1.0.md#23-validation-strategy))
+
+---
+
+## Playbook: building an on-device vision model
+
+This is the order of work RoadAI Live followed, written so it can be reused for a similar problem: a CNN that must find or classify things in camera images on a phone or other edge device. Each step lists what to do, why it comes at that point, what this project did, and the result that lets you move on.
+
+The main idea: **measure the hardware first, fix the evaluation rules before training, and treat every shortcut (smaller input, INT8, less data) as a decision that a test must confirm.**
+
+### Step 1. Define the task, the device and "good enough"
+
+- **Do:** write down what the model must output, where it runs, and the minimum acceptable speed and quality. Choose the task type from the output you need:
+  - **Classifier** (for example ResNet or MobileNet): one label per image ("this image shows damage").
+  - **Detector** (for example YOLO): boxes and labels for each object ("pothole here, crack there").
+  - **Segmenter**: a label for every pixel.
+- **Why:** the task type decides the model family, the kind of labels needed and how the model is scored. A speed target such as "at least 8 FPS" turns later debates into measurements.
+- **Here:** a detector, because damage must be located in the frame. Four RDD2022 classes. The target was the Galaxy M35 at 8 FPS or more. See [docs/RoadAI_Live_Design_Decisions.md](docs/RoadAI_Live_Design_Decisions.md), decisions D1–D6.
+- **Move on when:** the task, classes, target device and speed floor are written down.
+
+### Step 2. Speed-check a pretrained model on the real device, before any training
+
+- **Do:** take a small off-the-shelf model with generic COCO weights. Export it to the phone's runtime and time it on the actual device. Compare input sizes, FP32 vs INT8, thread counts and hardware backends. Then run a **10-minute sustained test**, because phones slow down as they heat up.
+- **Why:** speed depends on the architecture and input size, not on what the weights learned. A one-day test tells you which input size and precision the phone can afford, so you don't spend GPU hours training a model the phone cannot run.
+- **Here:** [ml/speed_check/](ml/speed_check/) exports the model and [mobile/benchmark/](mobile/benchmark/) times it on the phone. 84 configurations and a sustained run gave the answer: 640 px INT8 on the CPU with 4 threads, 11.2 FPS sustained.
+  - Two "obvious" choices were wrong: 8 threads was 30–50% slower than 4, and the phone's AI chip (NNAPI) was 3–4× slower.
+- **Move on when:** you know the input size, precision and runtime settings that meet the speed floor while the phone is warm.
+
+### Step 3. Audit the data before training
+
+- **Do:** count images and boxes per class, images with nothing to detect, box sizes, and any labels outside your classes. Check how the images were collected: video frames, cameras, countries.
+- **Why:** problems found here are cheap to fix and very costly to discover after training. A class with very few examples will not be learned well, whatever the model.
+- **Here:** RDD2022 India has only 68 transverse cracks (D10), 58% of images have no damage, and 31–38% of boxes are small. These findings became decisions D13 and D14 and the main risk in the decision doc.
+- **Move on when:** every class has a known example count, and weak classes are flagged in advance.
+
+### Step 4. Split the data so test scores are honest
+
+- **Do:** split into train, validation and test sets once, with a fixed seed, and save the split lists. If images come from video, split by **blocks of consecutive frames** (or by route, drive or camera), never image by image.
+- **Why:** neighbouring video frames are near-copies. A random split puts the same pothole in both training and test, and the test score looks better than the model really is. A saved split keeps every later model comparable.
+- **Here:** blocks of 100 consecutive images, an 80/10/10 split, seed 42, with the lists saved on Drive (decision D15).
+- **Move on when:** the split lists are saved and recorded in a dataset manifest.
+
+### Step 5. Train a baseline with transfer learning
+
+- **Do:** start from pretrained weights (COCO for detectors, ImageNet for classifiers), not from scratch. Train at the input size chosen in Step 2. Save checkpoints somewhere that outlives the session, and make reruns resume rather than restart. If two architectures are equally fast on the device, train both.
+- **Why:** pretrained weights already recognise edges, textures and shapes, so far less data and time are needed. Free GPUs disconnect, so a resumable run is the difference between losing an epoch and losing a day.
+- **Here:** [ml/training/](ml/training/) is a Colab notebook that trains YOLO11n and YOLO26n from COCO weights at 640 px and resumes after a disconnect. It writes a model card for each model (decisions D16 and D17).
+- **Move on when:** both models are trained and their weights, metrics and model cards are saved.
+
+### Step 6. Choose on validation, report on test, look at the pictures
+
+- **Do:** pick the model on the **validation** set. Report the **test** set once, for the chosen model only. Report results **per class**, not just the average. Look at a grid of predictions on test images.
+- **Why:** choosing on the test set slowly tunes the model to it, and the score stops meaning anything. An average hides a class that is almost never found. A prediction grid shows failure modes the numbers don't, such as shadows or lane markings detected as cracks.
+- **Here:** the notebook picks the model on validation mAP50-95 over the classes with at least 30 validation boxes, prints per-class test tables and saves a prediction grid. Averaging over all four classes picked YOLO26n by luck: D10 has 6 validation boxes.
+- **Watch for:** a class with very few test or validation boxes. One box found or missed moves its score by 10+ points and can flip a comparison. Show it, but choose and judge on the classes with enough boxes.
+- **Move on when:** you have per-class test results and have looked at the false alarms and misses.
+
+### Step 7. Export, quantize and verify against the real labels
+
+- **Do:**
+  - Export to the device format.
+  - Calibrate INT8 with **real images from your own training set**, never test images.
+  - Keep the output-decoding part of the model in FP32.
+  - Then score FP32 and INT8 on the **full test set, against the labels**, using the same image preparation as the phone.
+  - Set a limit for the accuracy loss in advance.
+- **Why:** quantization can quietly damage a model. An INT8 model can agree with FP32 on a handful of images and still lose several points on the test set. The phone runs the exported file, so that file is what must be scored.
+- **Here:** [ml/speed_check/export_models.py](ml/speed_check/export_models.py) exports, calibrates and does a quick 8-image check. [ml/eval/evaluate_onnx.py](ml/eval/evaluate_onnx.py) scores FP32 vs INT8 on all 786 test images and prints a PASS/FAIL line for decision D10 (at most 2 mAP points lost). Its scoring matches Ultralytics `val` to within 0.04 points for FP32.
+- **Move on when:** the exported model passes the accuracy limit, or you fall back to the plan written in advance.
+- **Result here:** INT8 failed (YOLO11n lost 4.0 AP50 points, YOLO26n 7.6). The fallback, FP32 at 416 px, was more accurate than INT8 at 640 px and faster, so it became the MVP model.
+
+### Step 8. Re-test the trained model on the device, then in the field
+
+- **Do:** run the sustained speed test again with the trained, exported model. Then test the full app (camera, preview, GPS, storage) in a vehicle, in the conditions where it will be used: heat, night, rain.
+- **Why:** the speed check in Step 2 measured the model alone. The full app adds camera and storage work, and a car in summer is hotter than a desk.
+- **Here:** the trained model (YOLO11n, FP32, 416 px) held 15.8 FPS over 10 minutes on the M35, 17% below its first minute. The full-app test in a car is planned for P3: "Does the full app hold 8 FPS in a hot car?"
+- **Move on when:** the app meets the speed floor for a full drive, and precision and recall on your own footage are known.
+
+### Step 9. Write down every decision with its trade-off and its "revisit if"
+
+- **Do:** for each important choice, record what you picked, what you gave up, the evidence, and the signal that would change it. Mark choices still waiting for a test as **provisional**.
+- **Why:** this makes the system realistic, not just buildable. When a test fails, you know which decision to revisit and what the fallback is, instead of reopening everything.
+- **Here:** [docs/RoadAI_Live_Design_Decisions.md](docs/RoadAI_Live_Design_Decisions.md) (also as a PDF) records 21 decisions; D13, D14 and D21 are provisional.
+
+### Step 10. Improve with data, one change at a time
+
+- **Do:** when the model is weak, look at its mistakes first. Then add or fix **real labelled data** for the weak class or condition. Change one thing per run, and compare on the same unchanged test set.
+- **Why:** with a reasonable architecture, data is usually the bottleneck. Augmentation makes existing examples more varied, but it cannot create a class that has no real examples. Changing several things at once makes it impossible to tell what helped.
+- **Here:** the planned first step for a weak D10 is to add D10 examples from other RDD2022 countries, not to switch models (decision D2 and the augmentation table there).
+
+### Traps this project ran into
+
+| Trap | What happened | How to avoid it |
+| --- | --- | --- |
+| Measuring speed once, cold | The phone ran at 13.9 FPS at first, dropping to 11.2 FPS from minute 5 | Always run a sustained test of 10 minutes or more |
+| More threads, or the AI chip | 8 threads and NNAPI were both slower than 4 CPU threads | Measure every option on the real device; never assume |
+| Quantizing the output layer | Box coordinates (0–640) and scores (0–1) shared one INT8 scale, and all scores collapsed to zero | Keep the detection-head post-processing in FP32 |
+| Checking INT8 on a few images | The 8-image check passed YOLO11n INT8; on all 786 test images it lost 4 AP50 points | Score the exported model on the full test set against the labels |
+| Averaging over a class with very few boxes | D10 has 5 test and 6 validation boxes. Its swings made YOLO11n INT8 look like a pass and made the notebook pick YOLO26n | Judge and choose on classes with 30+ boxes; show rare classes separately |
+| Random split of video frames | Near-copies of the same scene in train and test inflate scores | Split by blocks, routes or drives |
+| Resuming a finished run | Ultralytics `resume=True` on a finished checkpoint silently started a new training on a sample dataset | Check the checkpoint can actually resume (`epoch >= 0` and optimizer saved) before resuming |
+| Android asset folder named `images` | Android merged its own `images` assets into ours, so the app benchmarked 6 wrong images | Use a unique asset folder name (`bench_images`) |
+| Python built without `_lzma` | torchvision, and Ultralytics code that imports it, failed on the Mac | Install `xz` before building Python, or keep evaluation code free of that dependency |
+| Hoping augmentation creates new classes | Flips and brightness changes add no new defects | Collect and label real examples; keep validation and test sets 100% real |
 
 ---
 
