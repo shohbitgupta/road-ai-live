@@ -278,3 +278,17 @@ def detection_record(
     }
     check_detection(det)
     return det
+
+
+def yolo_label(boxes_px, classes, frame_w: int, frame_h: int) -> str:
+    """Pre-label in YOLO txt format: "class cx cy w h" per box, fractions of the frame size.
+
+    Same format as the training notebooks and the Android app (YoloLabels.kt). The boxes are the
+    model's output, a starting point for a person to correct, not ground truth.
+    """
+    lines = []
+    for (x1, y1, x2, y2), cls in zip(boxes_px, classes):
+        x1, x2 = (min(max(float(v) / frame_w, 0.0), 1.0) for v in (x1, x2))
+        y1, y2 = (min(max(float(v) / frame_h, 0.0), 1.0) for v in (y1, y2))
+        lines.append(f"{int(cls)} {(x1 + x2) / 2:.6f} {(y1 + y2) / 2:.6f} {x2 - x1:.6f} {y2 - y1:.6f}\n")
+    return "".join(lines)

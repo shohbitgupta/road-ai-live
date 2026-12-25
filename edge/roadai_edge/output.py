@@ -1,8 +1,9 @@
-"""Run outputs: events.jsonl, run.json, and on request an annotated video and annotated frames.
+"""Run outputs: events.jsonl, run.json, and on request an annotated video, annotated frames and clean frames.
 
 The source video is never copied (README principle 10 and BR-20). Annotated video and frames are
 derived evidence, marked as such in their evidence_asset records, so they are never mistaken for
-original footage (ontology 11.3).
+original footage (ontology 11.3). Clean frames (--clean-frames) are unaltered frames with the model's
+boxes saved beside them as YOLO pre-labels, for building training data; they are only written when asked.
 """
 
 from __future__ import annotations
@@ -14,7 +15,9 @@ import cv2
 import numpy as np
 
 from .detector import sha256_file
-from .records import DAMAGE_TYPES, new_id, utc_now
+from .records import DAMAGE_TYPES, new_id, utc_now, yolo_label
+
+CLEAN_JPEG_QUALITY = 95  # clean frames are training data: keep compression loss low
 
 # BGR colours per damage code; unknown codes get white.
 COLORS = {"D00": (255, 170, 0), "D10": (0, 200, 255), "D20": (200, 0, 255), "D40": (0, 0, 255)}
@@ -40,7 +43,8 @@ def annotate(image: np.ndarray, boxes: np.ndarray, scores: np.ndarray, classes: 
 
 
 class RunWriter:
-    def __init__(self, out_dir: Path, annotated_video: bool, save_frames: bool, video_fps: float) -> None:
+    def __init__(self, out_dir: Path, annotated_video: bool, save_frames: bool, video_fps: float,
+                 clean_frames: bool = False, class_names: list[str] | None = None) -> None:
         out_dir.mkdir(parents=True, exist_ok=False)
         self.out_dir = out_dir
         self.events_path = out_dir / "events.jsonl"
@@ -50,6 +54,10 @@ class RunWriter:
         self.frames_dir = out_dir / "frames" if save_frames else None
         if self.frames_dir:
             self.frames_dir.mkdir()
+        self.clean_dir = out_dir / "clean" if clean_frames else None
+        if self.clean_dir:
+            self.clean_dir.mkdir()
+            (self.clean_dir / "classes.txt").write_text("".join(f"{c}\n" for c in class_names or []))
         self._video_fps = video_fps
         self._video: cv2.VideoWriter | None = None
         self._video_size: tuple[int, int] | None = None
@@ -81,6 +89,25 @@ class RunWriter:
         path = self.frames_dir / f"{label}.jpg"
         cv2.imwrite(str(path), image, [cv2.IMWRITE_JPEG_QUALITY, 90])
         return self._evidence(path, "ANNOTATED_IMAGE", "annotated with detection boxes")
+
+    def save_clean_frame(self, label: str, image: np.ndarray, boxes, classes) -> dict | None:
+        """Save an unaltered frame plus a YOLO pre-label; return its evidence_asset data, or None if not wanted."""
+        if not self.clean_dir:
+            return None
+        path = self.clean_dir / f"{label}.jpg"
+        cv2.imwrite(str(path), image, [cv2.IMWRITE_JPEG_QUALITY, CLEAN_JPEG_QUALITY])
+        h, w = image.shape[:2]
+        (self.clean_dir / f"{label}.txt").write_text(yolo_label(boxes, classes, w, h))
+        evidence = self._evidence(path, "FRAME", f"decoded from the source, JPEG quality {CLEAN_JPEG_QUALITY}, no boxes drawn")
+        evidence.update(is_original=True, width_px=w, height_px=h)
+        evidence["pre_label"] = {
+            "file": f"clean/{label}.txt",
+            "format": "YOLO txt",
+            "classes_file": "clean/classes.txt",
+            "box_count": len(classes),
+            "reviewed": False,  # model output: a person must check it before training on it
+        }
+        return evidence
 
     def close_video(self) -> dict | None:
         if self._video is None:

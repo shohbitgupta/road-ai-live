@@ -17,6 +17,7 @@ from roadai_edge.records import (  # noqa: E402
     detection_record,
     iso_utc,
     stable_id,
+    yolo_label,
 )
 from roadai_edge.sources import FrameSampler, redact_uri  # noqa: E402
 
@@ -93,6 +94,21 @@ class RecordTest(unittest.TestCase):
     def test_stream_credentials_are_removed(self):
         self.assertEqual(redact_uri("rtsp://admin:secret@10.0.0.5:554/live"), "rtsp://10.0.0.5:554/live")
         self.assertEqual(redact_uri("rtsp://10.0.0.5/live"), "rtsp://10.0.0.5/live")
+
+
+class YoloLabelTest(unittest.TestCase):
+    """Same cases and expected text as the Android app's YoloLabelsTest.kt."""
+
+    def test_boxes_become_centre_and_size_fractions(self):
+        boxes = [(320, 180, 960, 540), (0, 360, 128, 720)]
+        self.assertEqual(yolo_label(boxes, [3, 0], 1280, 720),
+                         "3 0.500000 0.500000 0.500000 0.500000\n0 0.050000 0.750000 0.100000 0.500000\n")
+
+    def test_no_boxes_give_an_empty_file(self):
+        self.assertEqual(yolo_label([], [], 1280, 720), "")
+
+    def test_values_stay_inside_the_frame(self):
+        self.assertEqual(yolo_label([(-10, -10, 1300, 740)], [2], 1280, 720), "2 0.500000 0.500000 1.000000 1.000000\n")
 
 
 class SamplerTest(unittest.TestCase):

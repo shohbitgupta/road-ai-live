@@ -1,4 +1,11 @@
-# P0: Baseline training (Colab)
+# Training (Colab)
+
+| Notebook | Trains | Status |
+|----------|--------|--------|
+| [`01_rdd2022_india_baseline.ipynb`](01_rdd2022_india_baseline.ipynb) | v1: YOLO11n and YOLO26n on RDD2022 India (P0) | Done. YOLO11n is the app's model |
+| [`02_rdd2022_all_countries.ipynb`](02_rdd2022_all_countries.ipynb) | YOLO11n on India plus five more RDD2022 countries, compared with v1 on the same India images | Ready to run ([below](#notebook-02-all-rdd2022-countries)) |
+
+## Notebook 01: India baseline (P0)
 
 [`01_rdd2022_india_baseline.ipynb`](01_rdd2022_india_baseline.ipynb) trains the first RoadAI Live road-damage
 detectors on **RDD2022 India** and packages them for the phone.
@@ -111,9 +118,64 @@ print(sum(1 for _ in (EXPORT_DIR / "test_set" / "images").iterdir()), "test imag
 - The **test** table from step 6 (per-class precision, recall, mAP), or `runs/evaluations.json`.
 - The prediction grid from step 7: a quick look tells us more than the numbers about false alarms.
 
-## Testing the notebook without a GPU
+## Notebook 02: all RDD2022 countries
 
-The same notebook runs on a laptop in a tiny test mode (3% of images, 1 epoch, 320 px, CPU):
+v1 saw only India: 6,140 training images, 68 boxes of transverse cracks (D10), all from a dashboard view. On the
+first phone tests it boxed one clear pothole well but missed damage at steep angles and in dense, mixed scenes.
+[`02_rdd2022_all_countries.ipynb`](02_rdd2022_all_countries.ipynb) adds the rest of RDD2022, which needs no
+labelling:
+
+| Country | Training images used | View |
+|---------|---------------------:|------|
+| India | 6,140 (v1's split, unchanged) | dashboard |
+| China_MotorBike | about 1,780 | camera tilted down from a motorbike: close, steep views, mostly cracks (1,096 D10 boxes in all) |
+| Czech, Japan, Norway, United States | about 23,700 | forward from a car |
+| China_Drone | left out | straight down from a drone, a view the phone never has |
+
+How it keeps the comparison with v1 fair:
+
+- **India's split is v1's exactly**, checked against the sha256 of v1's lists. The India test set it exports is
+  byte-identical to v1's `test_set/` (checked in the local test run).
+- **Validation is India only**, so the best epoch is the best for Indian roads. The other countries are split
+  90% train / 10% test by blocks of 100 images, and each test part is scored separately.
+- **Same recipe** as v1: YOLO11n from COCO weights at 640 px. Set `START_FROM = "v1"` to fine-tune v1's weights
+  instead (faster, but then two things change at once).
+- The notebook scores **v1 and the new model on the same images**: India validation (decides, on D00, D20 and D40
+  as in D17), India test at 640 and at 416 px (the phone's size), and each country's test part.
+
+### How to run
+
+Same as notebook 01: upload it to Colab, choose a **T4 GPU**, **Run all**. It shares `MyDrive/roadai-live/` with
+notebook 01 and reuses `raw/India.zip`, v1's split lists and v1's weights from there.
+
+- **First run:** about 30–60 minutes of data preparation. Each country's zip is copied out of the 13 GB release
+  on its own (Norway alone is 10.6 GB), labels are converted with notebook 01's rules, and photos larger than
+  1024 px are shrunk (Norway's are 3650 × 2044; training is at 640 anyway). The result is saved to
+  `MyDrive/roadai-live/prepared/` (about 5 GB of Drive space); raw downloads are deleted from the Colab disk.
+- **Training:** about 6 minutes per epoch on a T4, so roughly 4 hours for 40 epochs (v1 took 71 s per epoch on
+  one fifth of the images). If Colab disconnects, **Run all** again: prepared data is reused and training resumes.
+
+```text
+roadai-live/
+├── prepared/<country>_rdd2022-4cls-v1-max1024-q95.zip   # converted data per country (cached)
+├── datasets/rdd2022-all-4cls-v1/      # split lists per country + manifest.json (DatasetVersion)
+├── runs/yolo11n_rdd2022-all-4cls-v1_640/  # checkpoints and curves; evaluations_rdd2022-all-4cls-v1.json
+└── export_all/                        # what you download to the Mac (v1's export/ is left untouched)
+    ├── yolo11n_best.pt, yolo11n_model_card.json
+    ├── dataset_manifest.json, evaluations.json
+    ├── verify_images/                 # the same 8 India test images as v1's
+    └── test_set/                      # India test split, identical to v1's (786 images)
+```
+
+### After training
+
+Step 8 of the notebook lists the Mac commands: export the new model at 416 px into a separate folder, score it
+and v1 on India's test set with `ml/eval/evaluate_onnx.py`, and only if it is better, export it under the app's
+model name and rebuild the app. Bring back the comparison tables from step 5 and the prediction grids from step 6.
+
+## Testing a notebook without a GPU
+
+Both notebooks run on a laptop in a tiny test mode (3% of training images, 1 epoch, 320 px, CPU):
 
 ```bash
 cd /tmp && ROADAI_LOCAL_TEST=1 ROADAI_PERSIST=/tmp/roadai_persist ROADAI_WORK=/tmp/roadai_work \
@@ -121,4 +183,11 @@ cd /tmp && ROADAI_LOCAL_TEST=1 ROADAI_PERSIST=/tmp/roadai_persist ROADAI_WORK=/t
   path/to/road-ai-live/ml/training/01_rdd2022_india_baseline.ipynb --output /tmp/executed.ipynb
 ```
 
-The metrics from a test run are meaningless; it only checks that every step works.
+For notebook 02, the test uses India and China_MotorBike (a 192 MB download; set `ROADAI_COUNTRIES` to change
+it). Put a copy of `raw/India.zip`, and optionally v1's `datasets/` lists and `runs/…/weights/best.pt`, into
+`ROADAI_PERSIST` first, in the same folders as on Drive, to test the reuse paths and the comparison with v1.
+
+The metrics from a test run are meaningless; it only checks that every step works. If training stops with
+`No module named '_lzma'`, the Mac's Python was built without xz support (torchvision imports `lzma`); Colab is
+not affected. Reinstall Python after `brew install xz`, or for a test run only, put a stub `lzma.py` that defines
+`open()` on `PYTHONPATH`.

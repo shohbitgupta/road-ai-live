@@ -42,6 +42,7 @@ The model comes from the Android app's assets (`mobile/benchmark/app/src/main/as
 | `--capture-device` | none | Phone or camera model that recorded it, e.g. `SM-M356B` |
 | `--annotated-video` | off | Write `annotated.mp4`: the processed frames with boxes drawn |
 | `--save-frames` | off | Save an annotated JPEG of every frame that has a detection |
+| `--clean-frames SECONDS` | off | Every SECONDS of video, save the frame **without boxes** plus the model's boxes as a YOLO pre-label, in `clean/`, for building training data (see below) |
 | `--conf`, `--iou`, `--max-det` | 0.25, 0.45, 300 | Thresholds. The defaults are the app's operating point; change them only to experiment |
 | `--threads` | ONNX Runtime decides | CPU threads for the model |
 | `--max-frames` | all | Stop after this many processed frames |
@@ -58,10 +59,25 @@ edge/runs/20261225_160000_road/
 ├── events.jsonl      # one event per line, in the order they happened
 ├── run.json          # summary: source, model, settings, counts, timing
 ├── annotated.mp4     # with --annotated-video
-└── frames/           # with --save-frames: FRM-000123.jpg for each frame with a detection
+├── frames/           # with --save-frames: FRM-000123.jpg for each frame with a detection
+└── clean/            # with --clean-frames: training frames
+    ├── classes.txt   # D00, D10, D20, D40: line n is class id n
+    ├── FRM-000001.jpg    # the frame as decoded from the video, no boxes drawn (JPEG quality 95)
+    └── FRM-000001.txt    # the model's boxes in YOLO format: "class cx cy w h", fractions of the frame
 ```
 
-The source video is never copied. Annotated video and frames are recorded as derived evidence (`is_original: false`), so they cannot be mistaken for original footage. Run folders are git-ignored because footage can show people and number plates.
+The source video is never copied. Annotated video and frames are recorded as derived evidence (`is_original: false`), so they cannot be mistaken for original footage. Clean frames are recorded as `FRAME` evidence with `is_original: true` and their pre-label (`reviewed: false`). The `inspection_session` record lists what the run keeps (`evidence_policy`). Run folders are git-ignored because footage can show people and number plates.
+
+**Training frames from a phone video.** Film a drive with the phone's normal camera app, then:
+
+```bash
+ml/.venv/bin/python edge/detect_video.py --source ~/Downloads/20261225_103000.mp4 --clean-frames 1 --quiet
+```
+
+This saves one frame per second of video, with or without detections, on a fixed grid of video time. The
+pre-labels are the model's guesses: correct them in a labelling tool (CVAT or Label Studio import YOLO format with
+`classes.txt`) before training on them. The Android app writes the same `clean/` folder with **Save clean frames**
+([mobile/app/README.md](../mobile/app/README.md#collecting-training-frames)).
 
 ### Events
 
@@ -84,7 +100,7 @@ Every line of `events.jsonl` has the same envelope, so a later sync step (P5) ca
 | `video_frame` | 1 per processed frame | label `FRM-000001`, position in the video, `media_offset_ms`, `capture_timestamp`, size |
 | `model_inference_run` | 1 per processed frame | label `INF-000001`, status, start and end time, latency of each stage, detection count |
 | `detection_observation` | 1 per box | label `DET-000001`, damage type (`D40` Pothole), confidence, normalized box, source frame time, `location_status: UNAVAILABLE` |
-| `evidence_asset` | with `--save-frames` or `--annotated-video` | file, checksum, the frame or video it was made from |
+| `evidence_asset` | with `--save-frames`, `--annotated-video` or `--clean-frames` | type, file, checksum, the frame or video it was made from; for clean frames, the pre-label file |
 
 A detection's box uses the ontology convention: `x_min, y_min, x_max, y_max` from 0 to 1 relative to the original frame, with the frame's pixel size kept. Every detection carries its run, frame, model version and configuration ids, plus its source-frame time (acceptance criterion 4).
 
@@ -96,7 +112,7 @@ The run summary. It includes:
 
 - the session, with its final state and full state history;
 - the source, model version and configuration records;
-- counts: frames read, processed and skipped (by reason: `FRAME_SAMPLING`, `OVERLOAD`, `INVALID_IMAGE`), failed runs, and detections per damage type;
+- counts: frames read, processed and skipped (by reason: `FRAME_SAMPLING`, `OVERLOAD`, `INVALID_IMAGE`), failed runs, detections per damage type, and clean frames saved;
 - time per stage (preprocess, inference, postprocess), as mean, p50, p90, p99 and max;
 - throughput, and the code version that produced the run (git commit).
 

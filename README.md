@@ -4,7 +4,7 @@
 
 RoadAI Live turns an Android phone mounted in a moving vehicle into a road inspection tool. The phone camera records the road, an on-device model detects damage, phone GPS supplies timestamped locations, and detection events are stored on the device and synced to a central backend when a network connection is available. Reviewers then confirm candidates and move them through a maintenance workflow.
 
-> **Status:** P0 done (MVP model: YOLO11n, FP32, 416 px); P1 recorded-video detection built ([edge/](edge/)); P3 camera app built, awaiting its first road test ([mobile/app/](mobile/app/)). The repository holds the domain ontology ([RoadAI_Live_Final_Ontology_v1.0.md](RoadAI_Live_Final_Ontology_v1.0.md)), which every implementation component must map to, the design decisions ([docs/](docs/)), the model speed check, training and evaluation code ([ml/](ml/)), the edge agent that runs the model on recorded video ([edge/](edge/)), the Android camera app ([mobile/app/](mobile/app/)) and an Android benchmark app ([mobile/benchmark/](mobile/benchmark/)). GPS, offline sync and the backend are not yet built.
+> **Status:** P0 done (MVP model: YOLO11n, FP32, 416 px); P1 recorded-video detection built ([edge/](edge/)); P3 camera app built, awaiting its first road test ([mobile/app/](mobile/app/)); more training data under way (all of RDD2022, and frames collected on the road). The repository holds the domain ontology ([RoadAI_Live_Final_Ontology_v1.0.md](RoadAI_Live_Final_Ontology_v1.0.md)), which every implementation component must map to, the design decisions ([docs/](docs/)), the model speed check, training and evaluation code ([ml/](ml/)), the edge agent that runs the model on recorded video ([edge/](edge/)), the Android camera app ([mobile/app/](mobile/app/)) and an Android benchmark app ([mobile/benchmark/](mobile/benchmark/)). GPS, offline sync and the backend are not yet built.
 
 ---
 
@@ -236,7 +236,7 @@ road-ai-live/
 ├── docs/                                  # Design decisions and trade-offs (Markdown + PDF)
 ├── ml/
 │   ├── speed_check/                       # Export YOLO models to ONNX (FP32 + INT8), verify, copy into the app
-│   ├── training/                          # P0: Colab notebook to train on RDD2022 India
+│   ├── training/                          # Colab notebooks: P0 on RDD2022 India, then all RDD2022 countries
 │   └── eval/                              # Score the ONNX models on the test set (INT8 vs FP32, decision D10)
 ├── edge/                                  # P1: run the model on recorded video (also webcam/RTSP), write ontology events
 └── mobile/
@@ -251,8 +251,9 @@ road-ai-live/
 - INT8 accuracy check ([ml/eval/](ml/eval/)): INT8 lost too much accuracy, so the MVP model is **YOLO11n in FP32 at 416 px**. It scores 43.4 AP50 on D00, D20 and D40 and held 15.8 FPS through a 10-minute sustained test on the M35 (19.0 FPS at the start). See decisions D9, D10 and D17 in [docs/](docs/RoadAI_Live_Design_Decisions.md).
 - P1 recorded-video detection ([edge/README.md](edge/README.md)): runs the MVP model on a video file, webcam or RTSP stream and writes frames, inference runs and detections as ontology events (`events.jsonl`), with an optional annotated video. It gives exactly the same boxes as the scoring code on all 786 test images.
 - P3 camera app ([mobile/app/README.md](mobile/app/README.md)): live camera view with damage boxes, FPS and thermal status; Start/Stop records an inspection session on the phone in the same event format as P1. Its post-processing gives the same boxes as P1 from the same model output. Not yet tested on the road.
+- More training data, tooling ready: [notebook 02](ml/training/README.md#notebook-02-all-rdd2022-countries) trains YOLO11n on India plus five more RDD2022 countries (about 31,600 training images instead of 6,140) and compares it with v1 on the same India images. The app's **Save clean frames** option and P1's `--clean-frames` save raw frames with YOLO pre-labels from road drives, for labelling the cases the model gets wrong.
 
-**MVP model settled:** YOLO11n, FP32, 416 px (decisions D9, D10 and D17 are all decided). Next: road-test the P3 app on the M35 (does the full app hold 8 FPS in a car, do boxes line up?), then P2 (frame-to-frame tracking) and P4 (phone GPS).
+**MVP model settled:** YOLO11n, FP32, 416 px (decisions D9, D10 and D17 are all decided). Next: road-test the P3 app on the M35 (does the full app hold 8 FPS in a car, do boxes line up?) with **Save clean frames** on, run notebook 02 on Colab, then P2 (frame-to-frame tracking) and P4 (phone GPS).
 
 Next engineering artifacts, as named in the ontology:
 

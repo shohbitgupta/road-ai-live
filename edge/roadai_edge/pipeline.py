@@ -63,6 +63,7 @@ class RunConfig:
     capture_device_model: str | None = None
     annotated_video: bool = False
     save_frames: bool = False
+    clean_frames_s: float | None = None  # save an unaltered frame + YOLO pre-label every this many seconds of video
     max_frames: int | None = None  # stop after this many processed frames
     live: bool | None = None
     model_card: Path | None = None
@@ -154,7 +155,8 @@ def run(cfg: RunConfig) -> RunResult:
 
     name = cfg.run_name or f"{started.astimezone():%Y%m%d_%H%M%S}_{slug(Path(source.name).stem)}"
     video_fps = cfg.target_fps or source.fps or 10.0
-    writer = RunWriter(cfg.out_root / name, cfg.annotated_video, cfg.save_frames, video_fps)
+    writer = RunWriter(cfg.out_root / name, cfg.annotated_video, cfg.save_frames, video_fps,
+                       clean_frames=bool(cfg.clean_frames_s), class_names=info.class_names)
     session = Session(writer, session_id)
     device = processing_device(cfg.threads)
     model_version = model_version_record(info)
@@ -174,6 +176,14 @@ def run(cfg: RunConfig) -> RunResult:
         "operator_id": None,
         "vehicle_id": None,
         "started_at": iso_utc(started),
+        # What this run keeps besides events (BR-20). The source video is never copied.
+        "evidence_policy": {
+            "annotated_snapshots": cfg.save_frames,
+            "annotated_video": cfg.annotated_video,
+            "raw_frames": bool(cfg.clean_frames_s),
+            "raw_frame_interval_ms": round(cfg.clean_frames_s * 1000) if cfg.clean_frames_s else None,
+            "source_video": False,
+        },
     }
     writer.write(envelope("inspection_session", session_id, inspection))
     session.move("CREATED", "edge agent started")
@@ -186,7 +196,9 @@ def run(cfg: RunConfig) -> RunResult:
     skipped = {"FRAME_SAMPLING": 0, "OVERLOAD": 0, "INVALID_IMAGE": 0}
     timings: dict[str, list[float]] = {"preprocess_ms": [], "inference_ms": [], "postprocess_ms": [], "model_total_ms": []}
     by_type = {c: 0 for c in info.class_names}
-    frames_read = processed = failed = frames_with_dets = dropped_boxes = 0
+    frames_read = processed = failed = frames_with_dets = dropped_boxes = clean_saved = 0
+    clean_every_ms = cfg.clean_frames_s * 1000 if cfg.clean_frames_s else None
+    next_clean_ms = None
     first_ms = last_ms = None
     final_state, reason = "COMPLETED", "end of video"
     t_start = last_print = time.perf_counter()
@@ -254,6 +266,16 @@ def run(cfg: RunConfig) -> RunResult:
                     if evidence:
                         writer.write(envelope("evidence_asset", session_id, {**evidence, "label": labels.next("EVD"), "derived_from_frame_id": frame_id}))
 
+            # Clean frame on a fixed video-time grid, with or without detections (empty roads are training data too)
+            if clean_every_ms and (next_clean_ms is None or frame.media_offset_ms >= next_clean_ms - 1.0):
+                evidence = writer.save_clean_frame(frame_label, frame.image, dets.boxes, dets.classes)
+                writer.write(envelope("evidence_asset", session_id, {
+                    **evidence, "label": labels.next("EVD"), "frame_id": frame_id,
+                    "pre_label": {**evidence["pre_label"], "source_model_version_id": mv_id, "min_confidence": cfg.conf}}))
+                clean_saved += 1
+                behind = next_clean_ms is None or frame.media_offset_ms - next_clean_ms > clean_every_ms
+                next_clean_ms = (frame.media_offset_ms if behind else next_clean_ms) + clean_every_ms
+
             processed += 1
             first_ms = frame.media_offset_ms if first_ms is None else first_ms
             last_ms = frame.media_offset_ms
@@ -303,6 +325,7 @@ def run(cfg: RunConfig) -> RunResult:
                 "detections": sum(by_type.values()),
                 "detections_by_type": by_type,
                 "boxes_dropped_under_1px": dropped_boxes,
+                "clean_frames_saved": clean_saved,
                 "events_written": dict(writer.event_counts),
             },
             "timing_ms": {k: stage_stats(v) for k, v in timings.items()},
@@ -317,6 +340,7 @@ def run(cfg: RunConfig) -> RunResult:
                 "events": writer.events_path.name,
                 "annotated_video": writer.video_path.name if writer.video_path else None,
                 "frames_dir": writer.frames_dir.name if writer.frames_dir else None,
+                "clean_frames_dir": writer.clean_dir.name if writer.clean_dir else None,
             },
         }
         writer.write_summary(summary)

@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var startButton: Button
     private lateinit var snapshotBox: CheckBox
+    private lateinit var cleanBox: CheckBox
 
     private var detector: Detector? = null
     private var recorder: SessionRecorder? = null
@@ -177,7 +178,8 @@ class MainActivity : ComponentActivity() {
         val line3 = when (rec?.state) {
             SessionState.ACTIVE -> {
                 val s = (now - rec.startedElapsedMs) / 1000
-                String.format(Locale.ROOT, "● REC %s · %02d:%02d · %d detections", rec.label, s / 60, s % 60, rec.detections)
+                String.format(Locale.ROOT, "● REC %s · %02d:%02d · %d detections", rec.label, s / 60, s % 60, rec.detections) +
+                    if (rec.savingCleanFrames) " · ${rec.cleanFramesSaved} clean frames" else ""
             }
             SessionState.PAUSED -> "Paused"
             else -> "Not recording"
@@ -189,17 +191,19 @@ class MainActivity : ComponentActivity() {
     private fun toggleSession() {
         val rec = recorder ?: return
         val snapshots = snapshotBox.isChecked
+        val cleanFrames = cleanBox.isChecked
         startButton.isEnabled = false
         analysisExecutor.execute {
             val outcome = runCatching {
                 if (rec.state == null) {
-                    rec.start(snapshots)
-                    "Recording ${rec.label}"
+                    rec.start(snapshots, cleanFrames)
+                    "Recording ${rec.label}" + if (cleanFrames) " · saving clean frames" else ""
                 } else {
                     val n = rec.detections
                     val label = rec.label
+                    val clean = if (rec.savingCleanFrames) ", ${rec.cleanFramesSaved} clean frames" else ""
                     val folder = rec.stop(SessionState.COMPLETED, "stopped in the app")
-                    "Saved $label: $n detections in ${folder?.name}"
+                    "Saved $label: $n detections$clean in ${folder?.name}"
                 }
             }
             val recording = rec.state == SessionState.ACTIVE
@@ -208,6 +212,7 @@ class MainActivity : ComponentActivity() {
                 startButton.text = if (recording) "Stop" else "Start"
                 startButton.setBackgroundColor(if (recording) Color.rgb(200, 30, 30) else Color.rgb(30, 130, 60))
                 snapshotBox.isEnabled = !recording
+                cleanBox.isEnabled = !recording
                 status.text = outcome.getOrElse { e -> Log.e(TAG, "Session error", e); "Session error: ${e.message}" }
             }
         }
@@ -281,13 +286,22 @@ class MainActivity : ComponentActivity() {
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.argb(150, 0, 0, 0))
         }
+        // Raw frames for training data. Off at every launch: they can show faces and number plates (BR-20).
+        cleanBox = CheckBox(this).apply {
+            text = "Save clean frames"
+            isChecked = false
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.argb(150, 0, 0, 0))
+        }
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             addView(startButton, LinearLayout.LayoutParams((120 * dp).toInt(), (64 * dp).toInt()))
-            addView(snapshotBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (12 * dp).toInt()
-            })
+            for (box in listOf(snapshotBox, cleanBox)) {
+                addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = (12 * dp).toInt()
+                })
+            }
         }
         val match = FrameLayout.LayoutParams.MATCH_PARENT
         val wrap = FrameLayout.LayoutParams.WRAP_CONTENT

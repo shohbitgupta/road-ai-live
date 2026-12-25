@@ -59,6 +59,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--capture-device", dest="capture_device_model", help="camera or phone model that recorded it, e.g. SM-M356B")
     p.add_argument("--annotated-video", action="store_true", help="write annotated.mp4 with the boxes drawn")
     p.add_argument("--save-frames", action="store_true", help="save an annotated JPEG of every frame with a detection")
+    p.add_argument("--clean-frames", type=positive(float), metavar="SECONDS",
+                   help="every SECONDS of video, save the frame without boxes plus the model's boxes as a YOLO "
+                        "pre-label, in clean/ (training data; frames can show faces and number plates)")
     p.add_argument("--max-frames", type=positive(int), help="stop after this many processed frames")
     live = p.add_mutually_exclusive_group()
     live.add_argument("--live", dest="live", action="store_true", default=None,
@@ -81,6 +84,8 @@ def print_summary(result) -> None:
     print(f"Frames:     {c['frames_read']} read, {c['frames_processed']} processed, skipped: {skipped}"
           + (f", {c['inference_runs_failed']} failed" if c["inference_runs_failed"] else ""))
     print(f"Detections: {c['detections']} in {c['frames_with_detections']} frames ({by_type})")
+    if s["outputs"].get("clean_frames_dir"):
+        print(f"Clean:      {c['clean_frames_saved']} frames with YOLO pre-labels in {s['outputs']['clean_frames_dir']}/ (review before training)")
     if t["model_total_ms"]["count"]:
         m = t["model_total_ms"]
         rt = f", {tp['realtime_factor']}x real time" if tp["realtime_factor"] else ""
@@ -106,6 +111,7 @@ def main(argv: list[str] | None = None) -> int:
         capture_device_model=args.capture_device_model,
         annotated_video=args.annotated_video,
         save_frames=args.save_frames,
+        clean_frames_s=args.clean_frames,
         max_frames=args.max_frames,
         live=args.live,
         model_card=args.model_card.expanduser() if args.model_card else None,

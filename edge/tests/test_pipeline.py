@@ -118,6 +118,35 @@ class PipelineTest(unittest.TestCase):
         if os.environ.get("ROADAI_TEST_SET"):
             self.assertGreater(len(dets), 0, "real road images should give some detections")
 
+    def test_clean_frames_with_pre_labels(self):
+        result = run(self.config("clean", clean_frames_s=1.0))
+        s, events = result.summary, self.events(result)
+        clean = result.out_dir / "clean"
+        self.assertEqual((clean / "classes.txt").read_text(), "D00\nD10\nD20\nD40\n")
+        frames = {e["data"]["frame_id"]: e["data"] for e in events if e["event_type"] == "video_frame"}
+        runs = {e["data"]["frame_id"]: e["data"] for e in events if e["event_type"] == "model_inference_run"}
+        evidence = [e["data"] for e in events if e["event_type"] == "evidence_asset"]
+        offsets = sorted(frames[ev["frame_id"]]["media_offset_ms"] for ev in evidence)
+        expected = [i * 1000.0 for i in range(int(self.total / FPS) + 1) if i * 1000 < self.total * 1000 / FPS]
+        self.assertEqual([round(o) for o in offsets], expected)  # one per second of video, on a fixed grid
+        self.assertEqual(s["counts"]["clean_frames_saved"], len(evidence))
+        self.assertEqual(s["outputs"]["clean_frames_dir"], "clean")
+        policy = s["inspection_session"]["evidence_policy"]
+        self.assertEqual((policy["raw_frames"], policy["raw_frame_interval_ms"], policy["source_video"]), (True, 1000, False))
+        for ev in evidence:
+            self.assertEqual((ev["evidence_type"], ev["is_original"]), ("FRAME", True))
+            image = result.out_dir / ev["file"]
+            self.assertEqual(ev["checksum_sha256"], sha256_file(image))
+            self.assertEqual(cv2.imread(str(image)).shape[:2], (ev["height_px"], ev["width_px"]))
+            label = (result.out_dir / ev["pre_label"]["file"]).read_text()
+            n = runs[ev["frame_id"]]["detection_count"]
+            self.assertEqual((len(label.splitlines()), ev["pre_label"]["box_count"]), (n, n))
+            self.assertFalse(ev["pre_label"]["reviewed"])
+            for line in label.splitlines():
+                cls, *xywh = line.split()
+                self.assertIn(int(cls), range(4))
+                self.assertTrue(all(0.0 <= float(v) <= 1.0 for v in xywh))
+
     def test_max_frames_stops_early(self):
         result = run(self.config("short", max_frames=3))
         self.assertEqual(result.summary["counts"]["frames_processed"], 3)
@@ -136,6 +165,8 @@ class PipelineTest(unittest.TestCase):
         out = str(self.dir / "runs")
         self.assertEqual(main(["--source", str(self.dir / "missing.mp4"), "--out", out, "--quiet"]), 2)
         self.assertEqual(main(["--source", str(self.video), "--model", str(self.dir / "none.onnx"), "--out", out]), 2)
+        with self.assertRaises(SystemExit):
+            main(["--source", str(self.video), "--clean-frames", "0"])  # must be greater than 0
         with self.assertRaises(SystemExit):
             main(["--source", str(self.video), "--start-time", "2026-12-25T10:00:00"])  # no UTC offset
 

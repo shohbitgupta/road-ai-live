@@ -16,6 +16,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * One inspection session: lifecycle, ontology events (events.jsonl) and the summary (run.json).
@@ -55,6 +56,13 @@ class SessionRecorder(
     private var labels = Labeler()
     private var snapshots = false
     private var lastSnapshotMs = 0L
+    private var cleanFrames = false
+    private var lastCleanMs = 0L
+    private val pendingClean = AtomicInteger(0)
+    var cleanFramesSaved = 0
+        private set
+    private var cleanFramesSkipped = 0
+    val savingCleanFrames get() = cleanFrames && state != null
     private var streamId: String? = null
     private var stream: Map<String, Any?>? = null
     private var firstSensorNs = -1L
@@ -81,7 +89,12 @@ class SessionRecorder(
     private var startStatus: Map<String, Any?> = emptyMap()
 
     // ----------------------------------------------------------------------- lifecycle
-    fun start(saveSnapshots: Boolean) {
+    /**
+     * saveSnapshots: annotated JPEGs of frames with detections (derived evidence).
+     * saveCleanFrames: raw frames without boxes, one per second, with YOLO pre-labels, for building
+     * training data. Off unless the user ticks it: raw frames can show faces and number plates (BR-20).
+     */
+    fun start(saveSnapshots: Boolean, saveCleanFrames: Boolean = false) {
         check(state == null) { "A session is already running" }
         val now = System.currentTimeMillis()
         sessionId = Records.newId()
@@ -89,6 +102,10 @@ class SessionRecorder(
         labels = Labeler()
         snapshots = saveSnapshots
         lastSnapshotMs = 0L
+        cleanFrames = saveCleanFrames
+        lastCleanMs = 0L
+        cleanFramesSaved = 0
+        cleanFramesSkipped = 0
         streamId = null
         stream = null
         firstSensorNs = -1L
@@ -103,6 +120,11 @@ class SessionRecorder(
         val folder = generateSequence(1) { it + 1 }.map { File(rootDir, if (it == 1) base else "${base}_$it") }
             .first { !it.exists() }.apply { mkdirs() }
         if (snapshots) File(folder, "frames").mkdirs()
+        if (cleanFrames) {
+            val clean = File(folder, "clean").apply { mkdirs() }
+            val classes = YoloLabels.classesFile(detector.classNames)
+            ioRun { File(clean, "classes.txt").writeText(classes) }
+        }
         dir = folder
         writer = File(folder, "events.jsonl").bufferedWriter()
         startStatus = deviceStatus()
@@ -115,6 +137,13 @@ class SessionRecorder(
             "operator_id" to null,
             "vehicle_id" to null,
             "started_at" to Records.isoUtc(now),
+            // What this session keeps besides events, as chosen in the app (BR-20)
+            "evidence_policy" to linkedMapOf(
+                "annotated_snapshots" to snapshots,
+                "raw_frames" to cleanFrames,
+                "raw_frame_interval_ms" to if (cleanFrames) CLEAN_FRAME_INTERVAL_MS else null,
+                "source_video" to false,
+            ),
         )
         emit("inspection_session", inspection)
         move(SessionState.CREATED, "inspection started in the app")
@@ -256,6 +285,7 @@ class SessionRecorder(
             framesWithDetections++
             maybeSnapshot(r, det.boxes, frameId, frameLabel)
         }
+        maybeCleanFrame(r, det.boxes, frameId, frameLabel) // with or without detections: empty roads are training data too
         val nowElapsed = SystemClock.elapsedRealtime()
         if (nowElapsed - lastThermalCheckMs > 5000) {
             lastThermalCheckMs = nowElapsed
@@ -300,6 +330,67 @@ class SessionRecorder(
             w?.write(Json.encode(Records.envelope("evidence_asset", sid, evidence)))
             w?.newLine()
             w?.flush()
+        }
+    }
+
+    /**
+     * Raw frame (no boxes drawn) plus the model's boxes as a YOLO pre-label, at most one every
+     * CLEAN_FRAME_INTERVAL_MS, saved regardless of detections. Original evidence (ontology 11.3).
+     */
+    private fun maybeCleanFrame(r: FrameResult, boxes: List<FrameBox>, frameId: String, frameLabel: String) {
+        if (!cleanFrames || r.receivedMillis - lastCleanMs < CLEAN_FRAME_INTERVAL_MS) return
+        lastCleanMs = r.receivedMillis
+        if (pendingClean.get() >= MAX_PENDING_CLEAN_FRAMES) { // storage too slow: skip rather than pile frames up in memory
+            cleanFramesSkipped++
+            return
+        }
+        val copy = r.bitmap.copy(Bitmap.Config.ARGB_8888, false) // the analyzer reuses its bitmap
+        pendingClean.incrementAndGet() // after the copy: a failed copy must not leave the count raised
+        val folder = File(dir, "clean")
+        val evidenceLabel = labels.next("EVD")
+        val preLabel = YoloLabels.format(boxes)
+        val boxCount = boxes.size
+        val sid = sessionId
+        val w = writer
+        val modelId = modelVersionId
+        cleanFramesSaved++
+        eventCounts["evidence_asset"] = (eventCounts["evidence_asset"] ?: 0) + 1
+        ioRun {
+            try {
+                val file = File(folder, "$frameLabel.jpg")
+                FileOutputStream(file).use { copy.compress(Bitmap.CompressFormat.JPEG, CLEAN_JPEG_QUALITY, it) }
+                File(folder, "$frameLabel.txt").writeText(preLabel)
+                val bytes = file.readBytes()
+                val evidence = linkedMapOf(
+                    "evidence_asset_id" to Records.newId(),
+                    "evidence_type" to "FRAME",
+                    "file" to "clean/${file.name}",
+                    "checksum_sha256" to MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) },
+                    "size_bytes" to bytes.size,
+                    "width_px" to copy.width,
+                    "height_px" to copy.height,
+                    "is_original" to true,
+                    "transform" to "JPEG quality $CLEAN_JPEG_QUALITY, no boxes drawn",
+                    "created_at" to Records.isoUtc(System.currentTimeMillis()),
+                    "label" to evidenceLabel,
+                    "frame_id" to frameId,
+                    "pre_label" to linkedMapOf(
+                        "file" to "clean/$frameLabel.txt",
+                        "format" to "YOLO txt",
+                        "classes_file" to "clean/classes.txt",
+                        "box_count" to boxCount,
+                        "source_model_version_id" to modelId,
+                        "min_confidence" to detector.confThreshold.toDouble(),
+                        "reviewed" to false, // model output: a person must check it before training on it
+                    ),
+                )
+                w?.write(Json.encode(Records.envelope("evidence_asset", sid, evidence)))
+                w?.newLine()
+                w?.flush()
+            } finally {
+                copy.recycle()
+                pendingClean.decrementAndGet()
+            }
         }
     }
 
@@ -419,6 +510,8 @@ class SessionRecorder(
                 "detections_by_type" to LinkedHashMap(byType),
                 "boxes_dropped_under_1px" to droppedBoxes,
                 "snapshots_saved" to snapshotsSaved,
+                "clean_frames_saved" to cleanFramesSaved,
+                "clean_frames_skipped_storage_busy" to cleanFramesSkipped,
                 "events_written" to LinkedHashMap(eventCounts),
             ),
             "timing_ms" to timing.mapValues { Stats.summary(it.value) },
@@ -432,7 +525,11 @@ class SessionRecorder(
                 "end" to deviceStatus(),
                 "worst_thermal_status" to worstThermal,
             ),
-            "outputs" to linkedMapOf("events" to "events.jsonl", "frames_dir" to if (snapshots) "frames" else null),
+            "outputs" to linkedMapOf(
+                "events" to "events.jsonl",
+                "frames_dir" to if (snapshots) "frames" else null,
+                "clean_frames_dir" to if (cleanFrames) "clean" else null,
+            ),
         )
     }
 
@@ -441,6 +538,9 @@ class SessionRecorder(
         const val REQUESTED_WIDTH = 1280
         const val REQUESTED_HEIGHT = 720
         const val SNAPSHOT_INTERVAL_MS = 2000L
+        const val CLEAN_FRAME_INTERVAL_MS = 1000L // about 8 m apart at 30 km/h
+        const val CLEAN_JPEG_QUALITY = 95
+        private const val MAX_PENDING_CLEAN_FRAMES = 3
         private val DIR_NAME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
         private val THERMAL_ORDER = listOf("NONE", "LIGHT", "MODERATE", "SEVERE", "CRITICAL", "EMERGENCY", "SHUTDOWN")
 

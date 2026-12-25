@@ -16,6 +16,8 @@ It is the first version of the real app, for road testing. GPS (P4), offline syn
 │        └──────────────┘                            └───────┘ │
 │                                                 ☑ Save       │
 │                                                   snapshots  │
+│                                                 ☐ Save clean │
+│                                                   frames     │
 │ Saved INS-2026-155900: 31 detections in 20261225_155900      │
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -24,6 +26,7 @@ It is the first version of the real app, for road testing. GPS (P4), offline syn
 - **FPS** counts frames the model processed in the last 2 seconds, with the camera and preview running. **model** is the median time per frame over the last 30 frames. Decision D9 needs at least 8 FPS in the car.
 - **thermal** is Android's thermal status (`NONE`, `LIGHT`, `MODERATE`, `SEVERE`...). The phone slows down from `MODERATE` on.
 - **Save snapshots** (on by default) saves an annotated JPEG of a frame with detections, at most one every 2 seconds, for review afterwards.
+- **Save clean frames** (off at every launch) saves training data: see [Collecting training frames](#collecting-training-frames).
 
 The screen stays on, in landscape. Hold or mount the phone **landscape**, facing the road ahead.
 
@@ -61,13 +64,17 @@ Each session is a folder on the phone, named after its start time:
 adb pull /sdcard/Android/data/com.roadai.live/files/sessions mobile/app/
 ```
 
-This copies them to `mobile/app/sessions/` (git-ignored: snapshots can show people and number plates).
+This copies them to `mobile/app/sessions/` (git-ignored: snapshots and clean frames can show people and number plates).
 
 ```text
 sessions/20261225_161500/
 ├── events.jsonl   # one event per line, written while recording
 ├── run.json       # summary, written at Stop
-└── frames/        # snapshots: FRM-000123.jpg (with "Save snapshots")
+├── frames/        # snapshots: FRM-000123.jpg (with "Save snapshots")
+└── clean/         # training frames (with "Save clean frames")
+    ├── classes.txt          # D00, D10, D20, D40: line n is class id n
+    ├── FRM-000123.jpg       # the camera frame, no boxes drawn
+    └── FRM-000123.txt       # the model's boxes as a YOLO pre-label
 ```
 
 Uninstalling the app deletes its sessions, so pull them first.
@@ -87,12 +94,15 @@ Same envelope and field names as the edge agent ([edge/README.md](../../edge/REA
 | `model_inference_run` | each processed frame | Adds `frame_conversion_latency_ms` (camera image to bitmap) to the P1 fields |
 | `detection_observation` | each box | Normalized box, model version, source-frame time, `location_status: UNAVAILABLE` until P4 |
 | `evidence_asset` | each snapshot | `ANNOTATED_IMAGE`, `is_original: false`, checksum |
+| `evidence_asset` | each clean frame | `FRAME`, `is_original: true`, checksum, `frame_id`, and `pre_label` (file, model version, `reviewed: false`) |
 
 The camera keeps only the newest frame, so when the model is busy, frames are dropped rather than queued. The live view never lags behind the road. Dropped camera frames are not counted. `frame_sequence` is the order in which frames reached the app.
 
 ### `run.json`
 
-Counts (frames, detections per damage type, snapshots), time per stage (camera conversion, preprocess, inference, postprocess) as mean, p50, p90, p99 and max, frames per second while recording, and battery and thermal status at start and end, with the worst thermal status seen.
+Counts (frames, detections per damage type, snapshots, clean frames), time per stage (camera conversion, preprocess, inference, postprocess) as mean, p50, p90, p99 and max, frames per second while recording, and battery and thermal status at start and end, with the worst thermal status seen.
+
+The `inspection_session` record states what the session keeps besides events (`evidence_policy`: snapshots, raw frames and their interval; the app never keeps video), as BR-20 asks.
 
 ### When the app is closed mid-session
 
@@ -119,13 +129,37 @@ First run on the Galaxy M35 (2026-12-25, indoors, two sessions of 18 s and 10 s,
 
 Android pre-processing (Canvas scaling) is not pixel-identical to OpenCV's, so phone confidence scores can differ slightly from P1's on the same frame.
 
+## Collecting training frames
+
+The model needs more examples of what it gets wrong: other camera angles, roads with cracks and potholes
+together, long potholes, and things it mistakes for damage. Tick **Save clean frames** before Start, and the
+session also saves:
+
+- one camera frame per second (about 8 m apart at 30 km/h), **without boxes drawn**, as JPEG quality 95 at
+  1280 × 720 (about 200–400 KB each, roughly 1 GB per hour);
+- beside each frame, a `.txt` file with the model's boxes in YOLO format (`class cx cy w h`, fractions of the
+  frame), the same format as the training notebooks. An empty file means the model saw nothing.
+
+Frames are saved whether or not the model found damage: empty roads, shadows and patches teach it what is not
+damage. If the phone's storage is too slow, a frame is skipped rather than held in memory
+(`clean_frames_skipped_storage_busy` in `run.json`).
+
+**The boxes are the model's guesses, not truth.** Load `clean/` into a labelling tool (CVAT or Label Studio both
+import YOLO format with `classes.txt`), fix and add boxes, delete wrong ones, then add the reviewed frames to
+training. Keep each drive's frames together (all in training, or all in testing), as the notebooks do with
+blocks of consecutive images. Raw frames can show faces and number plates: keep them off the repo (the
+`sessions/` folder is git-ignored) and blur or delete what is not needed.
+
+Videos filmed with the phone's normal camera app give the same output through the edge agent:
+`edge/detect_video.py --source drive.mp4 --clean-frames 1` ([edge/README.md](../../edge/README.md)).
+
 ## Tests
 
 ```bash
 cd mobile/app && ./gradlew testReleaseUnitTest
 ```
 
-14 JVM tests: post-processing rules, letterbox geometry, parity with P1, ids, timestamps, record checks, session lifecycle, JSON and statistics. To refresh the parity fixture after a model change:
+18 JVM tests: post-processing rules, letterbox geometry, parity with P1, ids, timestamps, record checks, session lifecycle, JSON and statistics, and YOLO pre-label format (same cases as P1's). To refresh the parity fixture after a model change:
 
 ```bash
 ml/.venv/bin/python mobile/app/tools/make_parity_fixture.py ~/Downloads/roadai/export/test_set
@@ -140,7 +174,8 @@ ml/.venv/bin/python mobile/app/tools/make_parity_fixture.py ~/Downloads/roadai/e
 | [Detector.kt](app/src/main/java/com/roadai/live/Detector.kt) | ONNX Runtime session (CPU, 4 threads), pre- and post-processing |
 | [Postprocess.kt](app/src/main/java/com/roadai/live/Postprocess.kt) | Threshold and class-aware NMS (copied from the benchmark app) |
 | [Geometry.kt](app/src/main/java/com/roadai/live/Geometry.kt) | Letterbox and mapping boxes back to the frame |
-| [SessionRecorder.kt](app/src/main/java/com/roadai/live/SessionRecorder.kt) | Session lifecycle, events, snapshots, `run.json`, recovery of cut-off sessions |
+| [SessionRecorder.kt](app/src/main/java/com/roadai/live/SessionRecorder.kt) | Session lifecycle, events, snapshots, clean frames, `run.json`, recovery of cut-off sessions |
+| [YoloLabels.kt](app/src/main/java/com/roadai/live/YoloLabels.kt) | YOLO pre-labels and `classes.txt` for clean frames |
 | [Records.kt](app/src/main/java/com/roadai/live/Records.kt) | Ontology records, ids, checks |
 | [OverlayView.kt](app/src/main/java/com/roadai/live/OverlayView.kt) | Boxes on screen and on snapshots |
 | [Json.kt](app/src/main/java/com/roadai/live/Json.kt), [Stats.kt](app/src/main/java/com/roadai/live/Stats.kt), [DeviceInfo.kt](app/src/main/java/com/roadai/live/DeviceInfo.kt) | JSON writer, timing statistics, battery and thermal status |
