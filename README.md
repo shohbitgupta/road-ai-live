@@ -4,7 +4,7 @@
 
 RoadAI Live turns an Android phone mounted in a moving vehicle into a road inspection tool. The phone camera records the road, an on-device model detects damage, phone GPS supplies timestamped locations, and detection events are stored on the device and synced to a central backend when a network connection is available. Reviewers then confirm candidates and move them through a maintenance workflow.
 
-> **Status:** P0 done (MVP model: YOLO11n, FP32, 416 px); P1 recorded-video detection built ([edge/](edge/)). The repository holds the domain ontology ([RoadAI_Live_Final_Ontology_v1.0.md](RoadAI_Live_Final_Ontology_v1.0.md)), which every implementation component must map to, the design decisions ([docs/](docs/)), the model speed check, training and evaluation code ([ml/](ml/)), the edge agent that runs the model on recorded video ([edge/](edge/)), and an Android benchmark app ([mobile/benchmark/](mobile/benchmark/)). The production mobile app and backend are not yet built.
+> **Status:** P0 done (MVP model: YOLO11n, FP32, 416 px); P1 recorded-video detection built ([edge/](edge/)); P3 camera app built, awaiting its first road test ([mobile/app/](mobile/app/)). The repository holds the domain ontology ([RoadAI_Live_Final_Ontology_v1.0.md](RoadAI_Live_Final_Ontology_v1.0.md)), which every implementation component must map to, the design decisions ([docs/](docs/)), the model speed check, training and evaluation code ([ml/](ml/)), the edge agent that runs the model on recorded video ([edge/](edge/)), the Android camera app ([mobile/app/](mobile/app/)) and an Android benchmark app ([mobile/benchmark/](mobile/benchmark/)). GPS, offline sync and the backend are not yet built.
 
 ---
 
@@ -240,6 +240,7 @@ road-ai-live/
 │   └── eval/                              # Score the ONNX models on the test set (INT8 vs FP32, decision D10)
 ├── edge/                                  # P1: run the model on recorded video (also webcam/RTSP), write ontology events
 └── mobile/
+    ├── app/                               # P3: Android camera app with live detection and session recording
     └── benchmark/                         # Android app: on-device speed check on the Galaxy M35
 ```
 
@@ -249,8 +250,9 @@ road-ai-live/
 - P0 baseline training on RDD2022 India ([ml/training/README.md](ml/training/README.md)).
 - INT8 accuracy check ([ml/eval/](ml/eval/)): INT8 lost too much accuracy, so the MVP model is **YOLO11n in FP32 at 416 px**. It scores 43.4 AP50 on D00, D20 and D40 and held 15.8 FPS through a 10-minute sustained test on the M35 (19.0 FPS at the start). See decisions D9, D10 and D17 in [docs/](docs/RoadAI_Live_Design_Decisions.md).
 - P1 recorded-video detection ([edge/README.md](edge/README.md)): runs the MVP model on a video file, webcam or RTSP stream and writes frames, inference runs and detections as ontology events (`events.jsonl`), with an optional annotated video. It gives exactly the same boxes as the scoring code on all 786 test images.
+- P3 camera app ([mobile/app/README.md](mobile/app/README.md)): live camera view with damage boxes, FPS and thermal status; Start/Stop records an inspection session on the phone in the same event format as P1. Its post-processing gives the same boxes as P1 from the same model output. Not yet tested on the road.
 
-**MVP model settled:** YOLO11n, FP32, 416 px (decisions D9, D10 and D17 are all decided). Next: run P1 on real road footage from the M35, then P2 (frame-to-frame tracking, built on P1's detection events) and P3 (the camera app), where the full app must hold 8 FPS in a car.
+**MVP model settled:** YOLO11n, FP32, 416 px (decisions D9, D10 and D17 are all decided). Next: road-test the P3 app on the M35 (does the full app hold 8 FPS in a car, do boxes line up?), then P2 (frame-to-frame tracking) and P4 (phone GPS).
 
 Next engineering artifacts, as named in the ontology:
 
