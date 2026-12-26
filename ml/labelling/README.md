@@ -127,21 +127,40 @@ This writes `<dataset>/labelled/`:
 
 | Path | Contents |
 | --- | --- |
-| `labels/<id>.txt` | Every box, with the ids in `classes.txt` (0–8). This is the full record to keep. |
+| `labels/<id>.txt` | Every box, with the ids in `classes.txt` (0–9). This is the full record to keep. |
 | `labels.json` | Each frame's status (labelled, skipped or not labelled), its conditions and box counts. |
-| `train_4cls/` | What the current model can learn from: `D00`–`D40` only. Open gaps, large broken areas and `ignore` areas are painted grey, the same colour Ultralytics pads with, so the model is neither rewarded nor punished there; a `D40` box inside a broken area stays visible. Speed breakers and people stay in, unlabelled, so the model learns that they are not damage. Includes a `dataset.yaml`. |
+| `train_4cls/` | What the current model can learn from: `D00`–`D40` only. Open gaps, large broken areas, uneven patches and `ignore` areas are painted grey, the same colour Ultralytics pads with, so the model is neither rewarded nor punished there; a `D40` box inside a broken area stays visible. Speed breakers and people stay in, unlabelled, so the model learns that they are not damage. Includes a `dataset.yaml`. |
 
 You can run the export again at any time. It rebuilds `labelled/` from the latest export. If the project
 holds several outings, use the same export file and run the command once per outing (`--dataset` each
 time). Frames from the other outings are passed over.
+
+**7. Test the model on your labels.** After exporting, score the app's model on one or more outings:
+
+```bash
+ml/.venv/bin/python -I ml/eval/evaluate_field.py \
+    ~/Downloads/roadai_field/whatsapp_2026-12-25 ~/Downloads/roadai_field/whatsapp_tiles_2026-12-25
+```
+
+It runs the model on the original frames, as the phone camera saw them, and prints:
+
+- AP, precision and recall for `D00`–`D40` at the app's settings;
+- how many labelled damaged areas of every kind got a model box (centred on it);
+- where the other boxes landed (a speed breaker, a person, plain road);
+- a confidence sweep, and results per outing, photo or video, and condition.
+
+A model box that lies mostly on damage the model has no class for (`broken_area`, `open_gap`, `uneven_patch`)
+or on an `ignore` area counts as neither right nor wrong. Pass `--model` to score another ONNX model, for
+example the one notebook 02 trains. The full report, which names every frame, is written to
+`~/Downloads/roadai_field/eval/`, next to the frames.
 
 ## Using a small dataset
 
 A few hundred frames from one or two outings are too few to train on alone, but they still help:
 
 1. **Test first.** Score the current model and each new model on the labelled frames. This shows how they do at
-   night and in mud, which the RDD2022 test set cannot show. `train_4cls/dataset.yaml` works directly with
-   `yolo val`.
+   night and in mud, which the RDD2022 test set cannot show. Use `ml/eval/evaluate_field.py` (step 7), or
+   `yolo val` with `train_4cls/dataset.yaml`.
 2. **Keep each outing on one side.** Frames from one video, or one evening's photos, look alike. If some
    go to training and others to testing, the test score is too high. `manifest.json` names each frame's
    outing: put a whole outing in training or a whole outing in testing.
