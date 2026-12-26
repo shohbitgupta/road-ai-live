@@ -30,10 +30,12 @@ Ids are fixed: new labels are only ever added at the end, so old label files kee
 | 6 | `ignore` | you cannot tell what an area is: mud covers the surface, it is too dark, or motion blur hides it | use it sparingly, never for normal road |
 | 7 | `broken_area` large broken area | the surface is broken or missing over a large area, about 1 m across or more (3–4 tiles), often ragged or running along the street | one box around all of it, including covers or rubble inside. A clearly deeper hole inside also gets its own `D40` box |
 | 8 | `human` | a person anywhere in the frame | **not damage.** Box each person, so these frames can be found and blurred before they are shared. Also tick the `people_visible` condition |
+| 9 | `uneven_patch` uneven surface | the surface is rough, wavy, bumpy or sunken, or a patch was repaired unevenly, but there is no clear hole | one box around the uneven part. A clear hole inside gets its own `D40` box. A flat repair, level with the road, is not damage |
 
-Keys **8** and **9** pick `broken_area` and `human`. The current model knows only `D00`–`D40`. For its training set, `open_gap`,
-`ignore` and `broken_area` areas are painted grey, and `speed_breaker` and `human` stay in as examples of what is not
-damage. All labels are kept in full for a later model that learns them.
+Keys **8**, **9** and **0** pick `broken_area`, `human` and `uneven_patch`. The current model knows only `D00`–`D40`.
+For its training set, `open_gap`, `ignore`, `broken_area` and `uneven_patch` areas are painted grey, and
+`speed_breaker` and `human` stay in as examples of what is not damage. All labels are kept in full for a later model
+that learns them.
 
 On **paver tiles** (tiled streets and footpaths):
 
@@ -46,8 +48,9 @@ On **paver tiles** (tiled streets and footpaths):
 Box rules:
 
 - Draw tight boxes around what you can see. If a defect runs off the edge of the frame, box the part in the frame.
-- Not damage, so do not box: a flat repaired patch (filled level with the road, only a different colour),
-  road markings, shadows, headlight glare, puddles on intact road, tyre marks, vehicles, the car's own mirror.
+- Repaired patches: a flat patch, level with the road and only a different colour, is not damage, so do not box it.
+  A patch you can see is raised, sunken or rough is `uneven_patch`.
+- Not damage, so do not box: road markings, shadows, headlight glare, puddles on intact road, tyre marks, vehicles, the car's own mirror.
 - If you cannot tell what something is at full zoom, use `ignore` or leave it unboxed. Do not guess.
 - Under **Conditions**, tick everything that applies: `night`, `mud`, `wet`, `construction_zone`, `unpaved`,
   `blurry`, `people_visible`, `paver_tiles`. Later these let you measure accuracy by condition, for example
