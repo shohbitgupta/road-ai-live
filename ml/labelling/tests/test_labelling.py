@@ -25,7 +25,7 @@ class LabelSetTest(unittest.TestCase):
     def test_ids_are_fixed(self):
         # Ids are stored in label files: changing an existing position would silently relabel old data.
         self.assertEqual(CODES[:4], TRAINED)
-        self.assertEqual(CODES, ["D00", "D10", "D20", "D40", "speed_breaker", "open_gap", "ignore", "broken_area"])
+        self.assertEqual(CODES, ["D00", "D10", "D20", "D40", "speed_breaker", "open_gap", "ignore", "broken_area", "person"])
 
     def test_every_label_has_a_4_class_rule(self):
         groups = [TRAINED, BACKGROUND_FOR_4CLS, GREY_FOR_4CLS]

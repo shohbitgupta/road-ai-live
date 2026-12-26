@@ -29,10 +29,11 @@ Ids are fixed: new labels are only ever added at the end, so old label files kee
 | 5 | `open_gap` | an edge is broken, a corner has a gap, or a joint between concrete slabs has opened | a plain sealed joint is not a gap |
 | 6 | `ignore` | you cannot tell what an area is: mud covers the surface, it is too dark, or motion blur hides it | use it sparingly, never for normal road |
 | 7 | `broken_area` large broken area | the surface is broken or missing over a large area, about 1 m across or more (3–4 tiles), often ragged or running along the street | one box around all of it, including covers or rubble inside. A clearly deeper hole inside also gets its own `D40` box |
+| 8 | `person` | a person anywhere in the frame | **not damage.** Box each person, so these frames can be found and blurred before they are shared. Also tick the `people_visible` condition |
 
-Key **8** picks `broken_area`. The current model knows only `D00`–`D40`. For its training set, `open_gap`,
-`ignore` and `broken_area` areas are painted grey, and `speed_breaker` stays in as an example of what is not a
-pothole. All labels are kept in full for a later model that learns them.
+Keys **8** and **9** pick `broken_area` and `person`. The current model knows only `D00`–`D40`. For its training set, `open_gap`,
+`ignore` and `broken_area` areas are painted grey, and `speed_breaker` and `person` stay in as examples of what is not
+damage. All labels are kept in full for a later model that learns them.
 
 On **paver tiles** (tiled streets and footpaths):
 
@@ -120,9 +121,9 @@ This writes `<dataset>/labelled/`:
 
 | Path | Contents |
 | --- | --- |
-| `labels/<id>.txt` | Every box, ids 0–6. This is the full record to keep. |
+| `labels/<id>.txt` | Every box, with the ids in `classes.txt` (0–8). This is the full record to keep. |
 | `labels.json` | Each frame's status (labelled, skipped or not labelled), its conditions and box counts. |
-| `train_4cls/` | What the current model can learn from: `D00`–`D40` only. Open gaps, large broken areas and `ignore` areas are painted grey, the same colour Ultralytics pads with, so the model is neither rewarded nor punished there; a `D40` box inside a broken area stays visible. Speed breakers stay in, unlabelled, so the model learns that they are not potholes. Includes a `dataset.yaml`. |
+| `train_4cls/` | What the current model can learn from: `D00`–`D40` only. Open gaps, large broken areas and `ignore` areas are painted grey, the same colour Ultralytics pads with, so the model is neither rewarded nor punished there; a `D40` box inside a broken area stays visible. Speed breakers and people stay in, unlabelled, so the model learns that they are not damage. Includes a `dataset.yaml`. |
 
 You can run the export again at any time. It rebuilds `labelled/` from the latest export. If the project
 holds several outings, use the same export file and run the command once per outing (`--dataset` each

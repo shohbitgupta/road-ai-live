@@ -14,8 +14,8 @@ In Label Studio: Export -> JSON. The dataset folder is the one prepare_field_dat
         labels/<id>.txt   D00, D10, D20, D40 only (ids 0-3)
         images/<id>.jpg   open gaps, large broken areas and "ignore" areas painted grey: the model has no
                           class for them, so it is neither rewarded nor punished there. Boxes it does learn
-                          (a D40 inside a broken area) stay visible. Speed breakers are left as they are and
-                          unlabelled, so the model learns they are not potholes
+                          (a D40 inside a broken area) stay visible. Speed breakers and people are left as they
+                          are and unlabelled, so the model learns they are not damage
         dataset.yaml      for Ultralytics; train, val and test all name images/, because one outing is one
                           group and goes wholly to training or wholly to testing (README.md)
 
