@@ -25,7 +25,7 @@ class LabelSetTest(unittest.TestCase):
     def test_ids_are_fixed(self):
         # Ids are stored in label files: changing an existing position would silently relabel old data.
         self.assertEqual(CODES[:4], TRAINED)
-        self.assertEqual(CODES, ["D00", "D10", "D20", "D40", "speed_breaker", "open_gap", "ignore", "broken_area", "person"])
+        self.assertEqual(CODES, ["D00", "D10", "D20", "D40", "speed_breaker", "open_gap", "ignore", "broken_area", "human"])
 
     def test_every_label_has_a_4_class_rule(self):
         groups = [TRAINED, BACKGROUND_FOR_4CLS, GREY_FOR_4CLS]
@@ -168,6 +168,18 @@ class ExportTest(unittest.TestCase):
             self.assertTrue(all(abs(v - 114) <= 3 for v in px), px)
         self.assertGreater(pothole[0], 150)
         self.assertGreater(right[0], 150)
+
+    def test_label_studio_skip_button_counts_as_skipped(self):
+        s = self.run_export([task("a", ann([], cancelled=True)), task("b")])
+        self.assertEqual(s["frames"]["a"], {"status": "skipped", "how": "Label Studio Skip button"})
+        self.assertEqual(s["frames"]["b"]["status"], "not labelled")
+        self.assertFalse((self.ds / "labelled" / "train_4cls" / "images" / "a.jpg").exists())
+
+    def test_repeated_box_dropped_but_other_label_kept(self):
+        s = self.run_export([task("a", ann([rect("D40", 10, 10, 20, 20, "p"), rect("D40", 10, 10, 20, 20.5, "q"),
+                                            rect("broken_area", 10, 10, 20, 20, "b")]))])
+        self.assertEqual(len((self.ds / "labelled" / "labels" / "a.txt").read_text().splitlines()), 2)
+        self.assertTrue(any("repeated" in w for w in s["warnings"]))
 
     def test_tiny_box_dropped_with_warning(self):
         s = self.run_export([task("a", ann([rect("D40", 10, 10, 0.4, 20)]))])

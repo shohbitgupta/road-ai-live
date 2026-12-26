@@ -19,8 +19,8 @@ In Label Studio: Export -> JSON. The dataset folder is the one prepare_field_dat
         dataset.yaml      for Ultralytics; train, val and test all name images/, because one outing is one
                           group and goes wholly to training or wholly to testing (README.md)
 
-Only frames with a submitted annotation are exported. Frames marked "skip: unusable" are recorded in
-labels.json and left out of train_4cls. One Label Studio project can hold several outings: tasks from other
+Only frames with a submitted annotation are exported. Frames marked "skip: unusable", or finished with Label
+Studio's own Skip button, are recorded as skipped in labels.json and left out of train_4cls. One Label Studio project can hold several outings: tasks from other
 outings are passed over, so run this once per outing with the same export. The export file is read, never
 trusted for paths: frames are found by their item id in the dataset's manifest.json.
 """
@@ -46,6 +46,7 @@ from roadai_labels import (CLASS_ID, CODES, CONDITIONS, GREY_FOR_4CLS, IGNORE, S
 IGNORE_GREY = (114, 114, 114)  # the colour Ultralytics pads images with
 JPEG_QUALITY = 95
 MIN_BOX_PX = 2                 # boxes thinner than this (after clipping) are slips of the mouse
+DUPLICATE_IOU = 0.9            # a second box of the same label covering the same place is a repeat
 
 
 class ExportError(Exception):
@@ -88,6 +89,14 @@ def pixel_rect(value: dict, width: int, height: int) -> tuple[int, int, int, int
             round((cx + w / 2) * width), round((cy + h / 2) * height))
 
 
+def iou(a: tuple, b: tuple) -> float:
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
 def overlap(a: tuple, b: tuple) -> float:
     """Share of box a that lies inside box b."""
     ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
@@ -128,8 +137,12 @@ def export(export_file: Path, dataset: Path) -> dict:
         it = items[iid]
         ann = latest_annotation(task)
         if ann is None:
-            frames[iid] = dict(status="not labelled")
-            counts["not labelled"] += 1
+            if any(a.get("was_cancelled") for a in task.get("annotations") or []):
+                frames[iid] = dict(status="skipped", how="Label Studio Skip button")
+                counts["skipped"] += 1
+            else:
+                frames[iid] = dict(status="not labelled")
+                counts["not labelled"] += 1
             continue
         boxes, conditions, skipped = read_annotation(ann)
         if skipped:
@@ -138,15 +151,20 @@ def export(export_file: Path, dataset: Path) -> dict:
             continue
 
         w, h = it["width"], it["height"]
-        kept, dropped = [], 0
+        kept, dropped, repeats = [], 0, 0
         for code, value in boxes:
             rect = pixel_rect(value, w, h)
             if rect[2] - rect[0] < MIN_BOX_PX or rect[3] - rect[1] < MIN_BOX_PX:
                 dropped += 1
                 continue
+            if any(c == code and iou(rect, r) >= DUPLICATE_IOU for c, _, r in kept):
+                repeats += 1
+                continue
             kept.append((code, value, rect))
         if dropped:
             warnings.append(f"{iid}: {dropped} box(es) under {MIN_BOX_PX} px dropped")
+        if repeats:
+            warnings.append(f"{iid}: {repeats} repeated box(es) dropped (same label, same place)")
 
         (out / "labels" / f"{iid}.txt").write_text(
             "".join(yolo_line(CLASS_ID[c], *ls_to_yolo(v)) for c, v, _ in kept))

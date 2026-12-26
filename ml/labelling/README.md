@@ -29,10 +29,10 @@ Ids are fixed: new labels are only ever added at the end, so old label files kee
 | 5 | `open_gap` | an edge is broken, a corner has a gap, or a joint between concrete slabs has opened | a plain sealed joint is not a gap |
 | 6 | `ignore` | you cannot tell what an area is: mud covers the surface, it is too dark, or motion blur hides it | use it sparingly, never for normal road |
 | 7 | `broken_area` large broken area | the surface is broken or missing over a large area, about 1 m across or more (3–4 tiles), often ragged or running along the street | one box around all of it, including covers or rubble inside. A clearly deeper hole inside also gets its own `D40` box |
-| 8 | `person` | a person anywhere in the frame | **not damage.** Box each person, so these frames can be found and blurred before they are shared. Also tick the `people_visible` condition |
+| 8 | `human` | a person anywhere in the frame | **not damage.** Box each person, so these frames can be found and blurred before they are shared. Also tick the `people_visible` condition |
 
-Keys **8** and **9** pick `broken_area` and `person`. The current model knows only `D00`–`D40`. For its training set, `open_gap`,
-`ignore` and `broken_area` areas are painted grey, and `speed_breaker` and `person` stay in as examples of what is not
+Keys **8** and **9** pick `broken_area` and `human`. The current model knows only `D00`–`D40`. For its training set, `open_gap`,
+`ignore` and `broken_area` areas are painted grey, and `speed_breaker` and `human` stay in as examples of what is not
 damage. All labels are kept in full for a later model that learns them.
 
 On **paver tiles** (tiled streets and footpaths):
@@ -51,6 +51,7 @@ Box rules:
   `blurry`, `people_visible`, `paver_tiles`. Later these let you measure accuracy by condition, for example
   night vs day, or asphalt vs tiles.
 - Choose **skip: unusable** when nothing useful shows: the dashboard, the sky, or a fully blurred frame.
+  Label Studio's own **Skip** button means the same.
 - Starting boxes come from the current model and are often wrong, especially at night. Delete the wrong
   ones, fix the rest, and add what it missed. Then **Submit**.
 

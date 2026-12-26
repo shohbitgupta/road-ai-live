@@ -21,14 +21,14 @@ LABELS = [
     ("broken_area", "Large broken area", "#FF6D00",
      "Surface broken or missing over a large area, about 1 m across or more (3-4 tiles): one box around all of it. "
      "A clearly deeper hole inside also gets its own D40 box"),
-    ("person", "Person", "#3D5AFE", "Not damage: a person, so frames can be found and blurred before anyone else sees them"),
+    ("human", "Person", "#3D5AFE", "Not damage: a person, so frames can be found and blurred before anyone else sees them"),
 ]
 CODES = [code for code, *_ in LABELS]
 CLASS_ID = {code: i for i, code in enumerate(CODES)}
 TRAINED = ["D00", "D10", "D20", "D40"]  # what the current model learns (taxonomy rdd2022-4cls-v1)
 IGNORE = "ignore"
 # How the 4-class training set treats every other label:
-BACKGROUND_FOR_4CLS = ["speed_breaker", "person"]  # not damage: left unlabelled, so the model learns it is not damage
+BACKGROUND_FOR_4CLS = ["speed_breaker", "human"]  # not damage: left unlabelled, so the model learns it is not damage
 GREY_FOR_4CLS = ["open_gap", "ignore", "broken_area"]  # damage it has no class for, or unclear: painted grey
 # Stored as text, so new conditions can be added anywhere; append them to keep the interface familiar.
 CONDITIONS = ["night", "mud", "wet", "construction_zone", "unpaved", "blurry", "people_visible", "paver_tiles"]
