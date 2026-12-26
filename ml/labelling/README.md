@@ -46,6 +46,8 @@ On **paver tiles** (tiled streets and footpaths):
 Box rules:
 
 - Draw tight boxes around what you can see. If a defect runs off the edge of the frame, box the part in the frame.
+- Not damage, so do not box: a flat repaired patch (filled level with the road, only a different colour),
+  road markings, shadows, headlight glare, puddles on intact road, tyre marks, vehicles, the car's own mirror.
 - If you cannot tell what something is at full zoom, use `ignore` or leave it unboxed. Do not guess.
 - Under **Conditions**, tick everything that applies: `night`, `mud`, `wet`, `construction_zone`, `unpaved`,
   `blurry`, `people_visible`, `paver_tiles`. Later these let you measure accuracy by condition, for example
