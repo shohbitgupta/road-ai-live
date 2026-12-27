@@ -223,7 +223,7 @@ roadai-live/
 
 Step 5 prints two tables: **potholes found** on the held-out outings (check models vs v1, with the number of boxes
 drawn, to spot false alarms) and the **India test** score at 416 px for every model. Step 7 prints the Mac commands
-with this run's names: export each model to ONNX at 416 px into `~/Downloads/roadai_night/onnx/`, score each check
+with this run's names: export each model to ONNX at 416 px into `~/Downloads/export_night/onnx/`, score each check
 model with `ml/eval/evaluate_field.py` on the original frames of the outing it never saw, and score the app model
 on the India test set. Export the app model under the app's name only if it finds clearly more potholes at night
 and keeps its India test score.

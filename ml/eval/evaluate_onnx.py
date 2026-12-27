@@ -204,8 +204,12 @@ def evaluate(model_path: Path, samples: list, classes: list[str]) -> dict:
 
 
 # --------------------------------------------------------------------------- reference + report
-def model_card_for(models_dir: Path, fp32_file: str) -> dict | None:
-    """Test metrics from the notebook's model card, found via the weights path in export_models.py's manifest."""
+def model_card_for(models_dir: Path, fp32_file: str, size: int) -> dict | None:
+    """Test metrics from the notebook's model card, found via the weights path in export_models.py's manifest.
+
+    Notebooks 01/02 store them as metrics["test"] (scored at the training size); notebook 03 as
+    metrics["India/test@416"], with the size it was scored at. The entry at the ONNX input size wins.
+    """
     manifest = models_dir / "manifest.json"
     if not manifest.exists():
         return None
@@ -217,7 +221,15 @@ def model_card_for(models_dir: Path, fp32_file: str) -> dict | None:
     if not card.exists():
         return None
     data = json.loads(card.read_text())
-    return dict(card=str(card), imgsz=data["input_dimensions"][-1], test=data["metrics"]["test"])
+    trained = data["input_dimensions"][-1]
+    tests = [
+        (v.get("imgsz", trained), v) for k, v in data.get("metrics", {}).items()
+        if k == "test" or k.split("@")[0].endswith("/test")
+    ]
+    if not tests:
+        return None
+    imgsz, test = next(((s, t) for s, t in tests if s == size), tests[0])
+    return dict(card=str(card), imgsz=imgsz, test=test)
 
 
 def pct(x: float) -> str:
@@ -311,7 +323,7 @@ def main() -> int:
         print(f"Scoring {fp32_path.name}" + (f" and {int8_path.name}" if int8_path else "") + " ...", flush=True)
         fp32 = evaluate(fp32_path, samples, classes)
         int8 = evaluate(int8_path, samples, classes) if int8_path else None
-        results.append(report(name, fp32, int8, model_card_for(models_dir, fp32_path.name), args.max_drop))
+        results.append(report(name, fp32, int8, model_card_for(models_dir, fp32_path.name, fp32["input_size"]), args.max_drop))
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     out = RESULTS_DIR / f"int8_vs_fp32_{datetime.now():%Y%m%d_%H%M%S}.json"
