@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 from PIL import Image
@@ -17,6 +19,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import export_labels  # noqa: E402
+import pack_field_data  # noqa: E402
 from roadai_labels import (BACKGROUND_FOR_4CLS, CODES, CONDITIONS, GREY_FOR_4CLS, SKIP, TRAINED,  # noqa: E402
                            label_config_xml, ls_to_yolo, yolo_line, yolo_to_ls)
 
@@ -205,6 +208,75 @@ class ExportTest(unittest.TestCase):
     def test_rejects_min_json_export(self):
         with self.assertRaises(export_labels.ExportError):
             self.run_export({"image": "x"})
+
+
+
+class PackTest(unittest.TestCase):
+    setUp = ExportTest.setUp
+    tearDown = ExportTest.tearDown
+    run_export = ExportTest.run_export
+
+    def checkerboard_where_the_person_is(self):
+        with Image.open(self.ds / "images" / "a.jpg") as im:
+            im = im.convert("RGB")
+        for x in range(90, 170):
+            for y in range(10, 90):
+                im.putpixel((x, y), (255, 255, 255) if (x // 4 + y // 4) % 2 else (0, 0, 0))
+        im.save(self.ds / "images" / "a.jpg", quality=95)
+
+    def test_people_blurred_labels_kept(self):
+        self.checkerboard_where_the_person_is()
+        self.run_export([task("a", ann([rect("D40", 5, 10, 20, 30, "p"), rect("human", 50, 20, 30, 60, "h"),
+                                        choices("conditions", ["night"])])),
+                         task("b", ann([rect("speed_breaker", 0, 50, 100, 20)])),
+                         task("c", ann([], cancelled=True))])
+        out = self.root / "pack.zip"
+        m = pack_field_data.pack([self.ds], out)
+        with zipfile.ZipFile(out) as z:
+            self.assertEqual(sorted(z.namelist()), [
+                "field/outing/images/a.jpg", "field/outing/images/b.jpg",
+                "field/outing/labels/a.txt", "field/outing/labels/b.txt", "manifest.json"])
+            self.assertEqual(z.read("field/outing/labels/a.txt").decode(), "3 0.150000 0.250000 0.200000 0.300000\n")
+            self.assertEqual(z.read("field/outing/labels/b.txt").decode(), "")
+            with Image.open(io.BytesIO(z.read("field/outing/images/a.jpg"))) as im:
+                im = im.convert("L")
+                person = list(im.crop((100, 20, 160, 80)).getdata())
+                pothole = im.crop((12, 12, 48, 38))
+                self.assertFalse(im.getexif())
+            self.assertEqual(json.loads(z.read("manifest.json"))["schema"], "roadai.field_pack.v1")
+        mean = sum(person) / len(person)
+        spread = (sum((v - mean) ** 2 for v in person) / len(person)) ** 0.5
+        self.assertLess(spread, 25)  # the checkerboard (spread about 127) is gone
+        self.assertAlmostEqual(sum(pothole.getdata()) / (36 * 26), 81, delta=10)  # untouched red road
+        s = m["outings"]["outing"]
+        self.assertEqual((s["frames"], s["background_frames"], s["people_blurred"], s["boxes"]), (2, 1, 1, {"D40": 1}))
+        self.assertEqual(m["frames"][0]["conditions"], ["night"])
+
+    def test_excluded_frame_left_out(self):
+        self.run_export([task("a", ann([rect("D40", 5, 10, 20, 30)])), task("b", ann([rect("D40", 5, 10, 20, 30)]))])
+        m = pack_field_data.pack([self.ds], self.root / "pack.zip", {"b", "zz"})
+        self.assertEqual([f["id"] for f in m["frames"]], ["a"])
+        self.assertEqual(m["excluded_frames"], ["b"])
+        self.assertTrue(any("zz" in w for w in m["warnings"]))
+
+    def test_extra_area_blurred(self):
+        self.checkerboard_where_the_person_is()
+        self.run_export([task("a", ann([rect("D40", 5, 10, 20, 30)]))])
+        out = self.root / "pack.zip"
+        m = pack_field_data.pack([self.ds], out, extra_blur=pack_field_data.parse_blur(["a=45,10,85,90"]))
+        with zipfile.ZipFile(out) as z, Image.open(io.BytesIO(z.read("field/outing/images/a.jpg"))) as im:
+            area = list(im.convert("L").crop((100, 20, 160, 80)).getdata())
+        mean = sum(area) / len(area)
+        self.assertLess((sum((v - mean) ** 2 for v in area) / len(area)) ** 0.5, 25)
+        self.assertEqual(m["frames"][0]["other_areas_blurred"], 1)
+        with self.assertRaises(pack_field_data.PackError):
+            pack_field_data.parse_blur(["a=50,10,40,20"])
+        with self.assertRaises(pack_field_data.PackError):
+            pack_field_data.pack([self.ds], out, extra_blur={"zz": [(0, 0, 10, 10)]})
+
+    def test_needs_export_first(self):
+        with self.assertRaises(pack_field_data.PackError):
+            pack_field_data.pack([self.ds], self.root / "pack.zip")
 
 
 if __name__ == "__main__":

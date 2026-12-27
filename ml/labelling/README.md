@@ -8,8 +8,9 @@ not cover well.
 | --- | --- |
 | [prepare_field_data.py](prepare_field_data.py) | Photos and videos in, frames to label out. It drops frames that are too dark, too blurred or repeats. It adds the model's boxes as starting labels and writes the Label Studio files and a preview page. |
 | [start_label_studio.sh](start_label_studio.sh) | Starts Label Studio. Only this computer can reach it, and it sends nothing out. |
-| [export_labels.py](export_labels.py) | Label Studio export in, YOLO labels out: all 7 labels, plus a 4-class set the current model can use. |
-| [roadai_labels.py](roadai_labels.py) | The label set, shared by all three. |
+| [export_labels.py](export_labels.py) | Label Studio export in, YOLO labels out: all 10 labels, plus a 4-class set the current model can use. |
+| [pack_field_data.py](pack_field_data.py) | Labelled outings in, one zip for training on Colab out, with people blurred. |
+| [roadai_labels.py](roadai_labels.py) | The label set, shared by all of them. |
 
 **Privacy:** frames can show people and number plates, so everything stays outside the repository, in
 `~/Downloads/roadai_field/`. Each frame is re-encoded without its metadata, so no GPS and no camera details.
@@ -154,6 +155,19 @@ or on an `ignore` area counts as neither right nor wrong. Pass `--model` to scor
 example the one notebook 02 trains. The full report, which names every frame, is written to
 `~/Downloads/roadai_field/eval/`, next to the frames.
 
+**8. Pack for training.** To train on Colab ([notebook 03](../training/README.md#notebook-03-night-field-data)),
+pack the outings into one zip:
+
+```bash
+ml/.venv/bin/python ml/labelling/pack_field_data.py \
+    ~/Downloads/roadai_field/whatsapp_2026-12-25 ~/Downloads/roadai_field/whatsapp_tiles_2026-12-25
+```
+
+It takes each labelled frame's `train_4cls` copy and blurs every `human` box, so faces cannot be read. Number plates
+are not labelled, so they are blurred only where you say: `--blur <frame id>=x1,y1,x2,y2` (percent of the image,
+as Label Studio shows it), or leave a frame out with `--exclude <frame id>`. The zip goes to
+`~/Downloads/roadai_field/upload/`. Nothing is sent anywhere: you upload it to your own Google Drive.
+
 ## Using a small dataset
 
 A few hundred frames from one or two outings are too few to train on alone, but they still help:
@@ -166,7 +180,8 @@ A few hundred frames from one or two outings are too few to train on alone, but 
    outing: put a whole outing in training or a whole outing in testing.
 3. **Train once there are three or more outings.** Train on all but one outing, test on the one held out,
    and add the training outings to RDD2022 with each frame listed 3–5 times. Ultralytics keeps repeated
-   lines in a list file, so a small set is not drowned out by 31,600 RDD2022 images.
+   lines in a list file, so a small set is not drowned out by thousands of RDD2022 images. Notebook 03 does
+   this for every outing in turn.
 4. **Keep collecting.** The app's **Save clean frames** option saves one raw frame a second with starting
    boxes. It is the easiest way to get more frames from real drives.
 
@@ -200,4 +215,5 @@ These cover:
 
 - the fixed label ids and the Label Studio interface;
 - box conversion, using the same YOLO line format as the app and the edge agent;
-- the export: which annotation is used, skipped frames, grey areas (with a pothole inside kept visible), background frames, and rejection of unknown items and labels.
+- the export: which annotation is used, skipped frames, grey areas (with a pothole inside kept visible), background frames, and rejection of unknown items and labels;
+- packing for training: people and `--blur` areas blurred, labels kept, frames left out with `--exclude`.

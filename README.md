@@ -236,9 +236,9 @@ road-ai-live/
 ├── docs/                                  # Design decisions and trade-offs (Markdown + PDF)
 ├── ml/
 │   ├── speed_check/                       # Export YOLO models to ONNX (FP32 + INT8), verify, copy into the app
-│   ├── training/                          # Colab notebooks: P0 on RDD2022 India, then all RDD2022 countries
+│   ├── training/                          # Colab notebooks: P0 on RDD2022 India, all RDD2022 countries, night field data
 │   ├── labelling/                         # Phone photos and videos -> frames -> Label Studio -> YOLO labels
-│   └── eval/                              # Score the ONNX models on the test set (INT8 vs FP32, decision D10)
+│   └── eval/                              # Score the ONNX models: RDD2022 test set (INT8 vs FP32) and our night field frames
 ├── edge/                                  # P1: run the model on recorded video (also webcam/RTSP), write ontology events
 └── mobile/
     ├── app/                               # P3: Android camera app with live detection and session recording
@@ -255,6 +255,7 @@ road-ai-live/
 - More training data, tooling ready: [notebook 02](ml/training/README.md#notebook-02-all-rdd2022-countries) trains YOLO11n on India plus five more RDD2022 countries (about 31,600 training images instead of 6,140) and compares it with v1 on the same India images. The app's **Save clean frames** option and P1's `--clean-frames` save raw frames with YOLO pre-labels from road drives, for labelling the cases the model gets wrong.
 - Labelling tools ([ml/labelling/README.md](ml/labelling/README.md)): turn phone photos and videos into frames, label them in Label Studio on this computer (labels for potholes, cracks, speed breakers, open gaps and areas that cannot be judged, plus condition tags such as night and mud), and export YOLO labels. The first night outing (23 photos, 5 videos) gave 166 frames to label. The model found boxes in only 7 of them and missed most of the potholes.
 - Night field test ([ml/eval/evaluate_field.py](ml/eval/evaluate_field.py)), 2026-12-27: three night outings, 103 labelled frames, 65 potholes. At the app's settings the MVP model found **1 of 65 potholes** (AP50 4.1, against 41.2 on the daytime India test) and put a box on 10 of 55 large broken areas. Lowering the confidence threshold does not rescue it (0.10 finds 3 potholes). The model needs night and field frames in training before it is useful at night.
+- Night training, tooling ready: [notebook 03](ml/training/README.md#notebook-03-night-field-data) fine-tunes v1 with the labelled night frames (packed with people blurred by [ml/labelling/pack_field_data.py](ml/labelling/pack_field_data.py)). It trains one check model per held-out outing, to measure potholes found on night frames the model never saw against v1's 1 of 65, and one app model on all outings.
 
 **MVP model settled:** YOLO11n, FP32, 416 px (decisions D9, D10 and D17 are all decided). Next: road-test the P3 app on the M35 (does the full app hold 8 FPS in a car, do boxes line up?) with **Save clean frames** on, run notebook 02 on Colab, then P2 (frame-to-frame tracking) and P4 (phone GPS).
 

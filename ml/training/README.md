@@ -4,6 +4,7 @@
 |----------|--------|--------|
 | [`01_rdd2022_india_baseline.ipynb`](01_rdd2022_india_baseline.ipynb) | v1: YOLO11n and YOLO26n on RDD2022 India (P0) | Done. YOLO11n is the app's model |
 | [`02_rdd2022_all_countries.ipynb`](02_rdd2022_all_countries.ipynb) | YOLO11n on India plus five more RDD2022 countries, compared with v1 on the same India images | Ready to run ([below](#notebook-02-all-rdd2022-countries)) |
+| [`03_night_field_finetune.ipynb`](03_night_field_finetune.ipynb) | v1 fine-tuned with our labelled night frames; scored on night frames it never saw | Ready to run ([below](#notebook-03-night-field-data)) |
 
 ## Notebook 01: India baseline (P0)
 
@@ -173,15 +174,71 @@ Step 8 of the notebook lists the Mac commands: export the new model at 416 px in
 and v1 on India's test set with `ml/eval/evaluate_onnx.py`, and only if it is better, export it under the app's
 model name and rebuild the app. Bring back the comparison tables from step 5 and the prediction grids from step 6.
 
+## Notebook 03: night field data
+
+The night test (27 Dec 2026, [ml/eval/evaluate_field.py](../eval/evaluate_field.py)) scored v1 on 103 labelled
+night frames from our own streets: it found **1 of 65 potholes**. v1 has seen only daytime photos.
+[`03_night_field_finetune.ipynb`](03_night_field_finetune.ipynb) fine-tunes v1 with those frames mixed into
+RDD2022 India.
+
+| Setting | Value | Why |
+|---------|-------|-----|
+| Day data | RDD2022 India, v1's split exactly | Keeps daytime skill; validation stays India val, as in v1 |
+| Night data | Every labelled night frame, each listed 5 times (`FIELD_REPEAT`) | About 100 frames would vanish among 6,140 day images |
+| Start | v1's weights, 25 epochs, SGD at learning rate 0.005 | Fine-tuning: faster, and keeps what v1 learned |
+| Check models | One per outing, with that outing held out | Frames from one outing look alike, so an outing is all in training or all in testing. Together the held-out outings cover every labelled pothole, so the result compares with v1's 1 of 65 |
+| App model | Trained on every outing | The candidate for the phone; its night score is estimated by the check models |
+
+### How to run
+
+1. On the Mac, export the labels (`ml/labelling/export_labels.py`), then pack them with people blurred:
+
+   ```bash
+   ml/.venv/bin/python ml/labelling/pack_field_data.py ~/Downloads/roadai_field/whatsapp_2026-12-25 \
+       ~/Downloads/roadai_field/whatsapp_tiles_2026-12-25 ~/Downloads/roadai_field/whatsapp_2026-12-27
+   ```
+
+   Number plates are not labelled, so they are blurred only where you say: `--blur <frame id>=x1,y1,x2,y2` (percent
+   of the image), or leave a frame out with `--exclude <frame id>`.
+2. Upload `~/Downloads/roadai_field/upload/roadai_field_<date>.zip` to `MyDrive/roadai-live/field/` (do not unzip).
+3. Upload the notebook to Colab, choose a **T4 GPU**, **Run all**. It reuses `raw/India.zip`, v1's split lists and
+   v1's weights from `MyDrive/roadai-live/`, like notebook 02.
+
+Expect about 10 minutes of data preparation, then about 35 minutes per model: about 2.5 hours for three check
+models and the app model. If Colab disconnects, **Run all** again: finished models are skipped and an interrupted
+one resumes.
+
+```text
+roadai-live/
+├── field/roadai_field_<date>.zip         # you upload this
+├── datasets/rdd2022-india-field_<date>-4cls-v1/manifest.json   # DatasetVersion: day lists, night pack, runs
+├── runs/yolo11n_…_holdout-<outing>/, …_all-outings/            # checkpoints and curves
+└── export_night/                         # what you download to the Mac
+    ├── yolo11n_<model>_best.pt, yolo11n_<model>_model_card.json
+    ├── runs.json                         # outings each model trained on and held out
+    └── evaluations.json, dataset_manifest.json, field_manifest.json
+```
+
+### After training
+
+Step 5 prints two tables: **potholes found** on the held-out outings (check models vs v1, with the number of boxes
+drawn, to spot false alarms) and the **India test** score at 416 px for every model. Step 7 prints the Mac commands
+with this run's names: export each model to ONNX at 416 px into `~/Downloads/roadai_night/onnx/`, score each check
+model with `ml/eval/evaluate_field.py` on the original frames of the outing it never saw, and score the app model
+on the India test set. Export the app model under the app's name only if it finds clearly more potholes at night
+and keeps its India test score.
+
 ## Testing a notebook without a GPU
 
-Both notebooks run on a laptop in a tiny test mode (3% of training images, 1 epoch, 320 px, CPU):
+The notebooks run on a laptop in a tiny test mode (3% of training images, 1 epoch, 320 px, CPU):
 
 ```bash
 cd /tmp && ROADAI_LOCAL_TEST=1 ROADAI_PERSIST=/tmp/roadai_persist ROADAI_WORK=/tmp/roadai_work \
   path/to/road-ai-live/ml/.venv/bin/jupyter nbconvert --to notebook --execute \
   path/to/road-ai-live/ml/training/01_rdd2022_india_baseline.ipynb --output /tmp/executed.ipynb
 ```
+
+For notebook 03, also put the field zip into `ROADAI_PERSIST/field/`; the test trains every model for 1 epoch on 3% of India.
 
 For notebook 02, the test uses India and China_MotorBike (a 192 MB download; set `ROADAI_COUNTRIES` to change
 it). Put a copy of `raw/India.zip`, and optionally v1's `datasets/` lists and `runs/…/weights/best.pt`, into
