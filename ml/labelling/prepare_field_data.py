@@ -314,6 +314,8 @@ def main(argv=None) -> int:
     print(f"{c['sources']} source files -> {c['to_label']} frames to label, left out: "
           + (", ".join(f"{k} {v}" for k, v in c["rejected"].items()) or "none"))
     print(f"Model boxes: {dict(c['model_boxes']) or 'none'} in {c['frames_with_model_boxes']} frames")
+    pm = m["prelabel_model"]
+    print(f"Label Studio prelabel model (Settings -> Annotation -> Prelabeling): {pm['file']} {pm['model_version_id'][:8]}")
     for u in m["unsupported"]:
         print(f"skipped {u}")
     print(f"Output: {args.out.expanduser() / args.name}  (open preview.html in a browser)")

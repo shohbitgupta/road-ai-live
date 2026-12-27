@@ -108,10 +108,12 @@ is installed in its own environment, and the script tells you how to install it 
      boxes.
 4. Open the project → **Import** → upload `~/Downloads/roadai_field/<name>/label_studio/tasks.json` →
    **Import**. This adds every frame with its starting boxes and conditions.
-5. **Settings** → **Annotation** → **Prelabeling**: turn on **Use predictions to prelabel tasks**, choose
-   `rdd_yolo11n_416_fp32.onnx 849629ed`, and **Save**. Without this, the starting boxes stay hidden.
+5. **Settings** → **Annotation** → **Prelabeling**: turn on **Use predictions to prelabel tasks**, choose the
+   model that step 2 printed (for example `rdd_yolo11n_416_fp32.onnx 13bb0be0`, the app's model since 27 Dec 2026),
+   and **Save**. Without this, the starting boxes stay hidden.
 
-For each later outing, repeat steps 3 and 4 only: one storage and one import per outing.
+For each later outing, repeat steps 3 and 4. When the app's model has changed since the last outing, step 2
+prints a new name: choose it in step 5 too, or the new outing's starting boxes stay hidden.
 
 **5. Label.** Open each frame, fix the boxes, tick the conditions, and **Submit**. Labels are saved in
 `~/Downloads/roadai_field/label_studio_data/`, so you can stop and continue later.

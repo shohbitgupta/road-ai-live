@@ -188,6 +188,7 @@ RDD2022 India.
 | Start | v1's weights, 25 epochs, SGD at learning rate 0.005 | Fine-tuning: faster, and keeps what v1 learned |
 | Check models | One per outing, with that outing held out | Frames from one outing look alike, so an outing is all in training or all in testing. Together the held-out outings cover every labelled pothole, so the result compares with v1's 1 of 65 |
 | App model | Trained on every outing | The candidate for the phone; its night score is estimated by the check models |
+| Simulated night (`NIGHT_SIM`) | 30% of the day training photos added again with a night look ([night_sim.py](night_sim.py)); 0 turns it off | Real night frames are few. Measured on our night frames, the phone records them about as bright as by day (auto exposure), with a dark sky, light pooled on the road, lamp colour, haze and soft detail, so the copies imitate that rather than just darkening. Nothing moves, so labels stay valid. It cannot make oncoming glare or wet reflections |
 
 ### How to run
 
@@ -204,16 +205,16 @@ RDD2022 India.
 3. Upload the notebook to Colab, choose a **T4 GPU**, **Run all**. It reuses `raw/India.zip`, v1's split lists and
    v1's weights from `MyDrive/roadai-live/`, like notebook 02.
 
-Expect about 10 minutes of data preparation, then about 35 minutes per model: about 2.5 hours for three check
-models and the app model. If Colab disconnects, **Run all** again: finished models are skipped and an interrupted
+Expect about 15 minutes of data preparation, then about 45 minutes per model (35 with `NIGHT_SIM = 0`): about
+3 hours for three check models and the app model. If Colab disconnects, **Run all** again: finished models are skipped and an interrupted
 one resumes.
 
 ```text
 roadai-live/
 ├── field/roadai_field_<date>.zip         # you upload this
-├── datasets/rdd2022-india-field_<date>-4cls-v1/manifest.json   # DatasetVersion: day lists, night pack, runs
+├── datasets/rdd2022-india-field_<date>[-sim30]-4cls-v1/manifest.json   # DatasetVersion: day lists, night pack, runs
 ├── runs/yolo11n_…_holdout-<outing>/, …_all-outings/            # checkpoints and curves
-└── export_night/                         # what you download to the Mac
+└── export_night/ or export_night_sim30/  # what you download to the Mac; each NIGHT_SIM setting has its own
     ├── yolo11n_<model>_best.pt, yolo11n_<model>_model_card.json
     ├── runs.json                         # outings each model trained on and held out
     └── evaluations.json, dataset_manifest.json, field_manifest.json
@@ -222,8 +223,10 @@ roadai-live/
 ### After training
 
 Step 5 prints two tables: **potholes found** on the held-out outings (check models vs v1, with the number of boxes
-drawn, to spot false alarms) and the **India test** score at 416 px for every model. Step 7 prints the Mac commands
-with this run's names: export each model to ONNX at 416 px into `~/Downloads/export_night/onnx/`, score each check
+drawn, to spot false alarms) and the **India test** score at 416 px for every model. With simulated night on, both
+tables also show the same models trained without it (`no sim`), if that earlier run is on Drive. Step 7 prints the
+Mac commands with this run's names: export each model to ONNX at 416 px into `onnx/` inside the downloaded export
+folder (for example `~/Downloads/export_night_sim30/onnx/`), score each check
 model with `ml/eval/evaluate_field.py` on the original frames of the outing it never saw, and score the app model
 on the India test set. Export the app model under the app's name only if it finds clearly more potholes at night
 and keeps its India test score.
@@ -239,6 +242,16 @@ cd /tmp && ROADAI_LOCAL_TEST=1 ROADAI_PERSIST=/tmp/roadai_persist ROADAI_WORK=/t
 ```
 
 For notebook 03, also put the field zip into `ROADAI_PERSIST/field/`; the test trains every model for 1 epoch on 3% of India.
+`ROADAI_NIGHT_SIM` sets `NIGHT_SIM` for the test (for example `0` to test without simulated night).
+
+The night simulation has its own tests (no GPU needed):
+
+```bash
+ml/.venv/bin/python -m unittest discover -s ml/training/tests
+```
+
+They check that a pothole stays visible in its box, that bright road is never burnt out to flat white, that the
+brightness matches real night frames, and that the result repeats for the same seed.
 
 For notebook 02, the test uses India and China_MotorBike (a 192 MB download; set `ROADAI_COUNTRIES` to change
 it). Put a copy of `raw/India.zip`, and optionally v1's `datasets/` lists and `runs/…/weights/best.pt`, into
