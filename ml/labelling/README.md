@@ -79,6 +79,13 @@ Options:
 - `--every 1.0`: seconds between video frames.
 - `--tags`: conditions ticked in advance on every frame.
 - `--conf 0.25`: confidence threshold for the starting boxes.
+- `--rotate ID[@FROM-TO]=cw|ccw|180`: turns frames upright when the phone was turned while recording. `ID` is
+  the video's or photo's id, as in the frame names (`vid_20261228_225157`). `FROM-TO` gives the seconds of that
+  video to turn; leave it out to turn the whole file. `cw` turns a frame a quarter turn clockwise, which is
+  right when the sky is on the left. Give one rule per sideways part, for example
+  `--rotate 'vid_20261228_225157@6.5-113.5=cw' 'vid_20261228_225214@9.5-28.5=cw'`. Frames are turned before
+  the model adds its starting boxes. To find the sideways parts, run once without `--rotate`, look through
+  `preview.html`, then delete the folder and run again.
 
 The output is `~/Downloads/roadai_field/<name>/`: `images/`, `prelabels/`, `rejected/`, `manifest.json`,
 `label_studio/` and `preview.html`. Open `preview.html` in a browser to see every frame, with the model's
@@ -217,5 +224,6 @@ These cover:
 
 - the fixed label ids and the Label Studio interface;
 - box conversion, using the same YOLO line format as the app and the edge agent;
+- `--rotate` rules for turning sideways video parts upright;
 - the export: which annotation is used, skipped frames, grey areas (with a pothole inside kept visible), background frames, and rejection of unknown items and labels;
 - packing for training: people and `--blur` areas blurred, labels kept, frames left out with `--exclude`.

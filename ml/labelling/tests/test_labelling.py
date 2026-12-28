@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import export_labels  # noqa: E402
 import pack_field_data  # noqa: E402
+import prepare_field_data  # noqa: E402
 from roadai_labels import (BACKGROUND_FOR_4CLS, CODES, CONDITIONS, GREY_FOR_4CLS, SKIP, TRAINED,  # noqa: E402
                            label_config_xml, ls_to_yolo, yolo_line, yolo_to_ls)
 
@@ -277,6 +278,39 @@ class PackTest(unittest.TestCase):
     def test_needs_export_first(self):
         with self.assertRaises(pack_field_data.PackError):
             pack_field_data.pack([self.ds], self.root / "pack.zip")
+
+
+class RotateTest(unittest.TestCase):
+    """--rotate: frames from a phone turned while recording are turned upright before the model sees them."""
+
+    def test_rules(self):
+        rules = prepare_field_data.parse_rotate(["vid_20261228_225214@14-42=cw", "vid_20261228_225157=ccw",
+                                                 "img_20261225_202845_2=180"])
+        self.assertEqual(rules[0], ("vid_20261228_225214", 14.0, 42.0, "cw"))
+        self.assertEqual(rules[1], ("vid_20261228_225157", 0.0, float("inf"), "ccw"))
+        rot = prepare_field_data.rotation_for
+        self.assertEqual(rot(rules, "vid_20261228_225214", 14.0), "cw")
+        self.assertEqual(rot(rules, "vid_20261228_225214", 42.0), "cw")
+        self.assertIsNone(rot(rules, "vid_20261228_225214", 12.0))
+        self.assertIsNone(rot(rules, "vid_20261228_225214_2", 20.0))  # another file's id
+        self.assertEqual(rot(rules, "vid_20261228_225157", 999.0), "ccw")
+        self.assertEqual(rot(rules, "img_20261225_202845_2", None), "180")
+
+    def test_later_rule_wins(self):
+        rules = prepare_field_data.parse_rotate(["vid_a@0-60=cw", "vid_a@30-40=180"])
+        self.assertEqual(prepare_field_data.rotation_for(rules, "vid_a", 35), "180")
+        self.assertEqual(prepare_field_data.rotation_for(rules, "vid_a", 50), "cw")
+
+    def test_repeated_flag_keeps_every_rule(self):
+        args = prepare_field_data.build_parser().parse_args(
+            ["--source", "x", "--name", "y", "--rotate", "vid_a@1-2=cw", "--rotate", "vid_b=ccw", "vid_c=180"])
+        self.assertEqual(args.rotate, ["vid_a@1-2=cw", "vid_b=ccw", "vid_c=180"])
+        self.assertEqual(prepare_field_data.build_parser().parse_args(["--source", "x", "--name", "y"]).rotate, [])
+
+    def test_bad_rules_rejected(self):
+        for bad in ["vid_a@40-14=cw", "vid_a=left", "vid_a@14=cw", "../x=cw", "vid_a@1-2"]:
+            with self.assertRaises(ValueError, msg=bad):
+                prepare_field_data.parse_rotate([bad])
 
 
 if __name__ == "__main__":

@@ -3,6 +3,10 @@
     ml/.venv/bin/python ml/labelling/prepare_field_data.py --source ~/Downloads/data_set_whatsapp_roads \
         --name whatsapp_2026-12-25 --tags night
 
+If the phone was turned while recording, part of a video is sideways: turn those frames upright with
+--rotate <id>[@<from>-<to>]=cw|ccw|180, where <id> is the video's or photo's id (vid_20261228_225214, as in the
+frame names) and <from>-<to> the seconds of video to turn. The model's starting boxes are made after turning.
+
 Writes <out>/<name>/ (default out: ~/Downloads/roadai_field):
 
     images/<id>.jpg        frames to label: upright, metadata (EXIF, GPS) removed
@@ -90,6 +94,34 @@ def hamming(a: int, b: int) -> int:
     return bin(a ^ b).count("1")
 
 
+ROTATIONS = {"cw": cv2.ROTATE_90_CLOCKWISE, "ccw": cv2.ROTATE_90_COUNTERCLOCKWISE, "180": cv2.ROTATE_180}
+ROTATE_SPEC = re.compile(r"([a-z]+_[\w-]+?)(?:@(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?))?=(cw|ccw|180)")
+
+
+def parse_rotate(specs: list[str]) -> list[tuple[str, float, float, str]]:
+    """'vid_20261228_225214@14-42=cw' -> (id, from_s, to_s, direction). No time range: the whole file."""
+    rules = []
+    for spec in specs:
+        m = ROTATE_SPEC.fullmatch(spec)
+        if not m:
+            raise ValueError(f"--rotate {spec!r}: expected <id>[@<from>-<to>]=cw|ccw|180, "
+                             "e.g. vid_20261228_225214@14-42=cw")
+        start, end = (float(m.group(2)), float(m.group(3))) if m.group(2) else (0.0, float("inf"))
+        if start > end:
+            raise ValueError(f"--rotate {spec!r}: the range starts after it ends")
+        rules.append((m.group(1), start, end, m.group(4)))
+    return rules
+
+
+def rotation_for(rules: list[tuple[str, float, float, str]], file_id: str, offset_s: float | None) -> str | None:
+    """The direction to turn one photo or video frame, or None. A later rule wins over an earlier one."""
+    found = None
+    for rid, start, end, direction in rules:
+        if rid == file_id and (offset_s is None or start <= offset_s <= end):
+            found = direction
+    return found
+
+
 def read_photo(path: Path) -> np.ndarray:
     with Image.open(path) as im:
         upright = ImageOps.exif_transpose(im).convert("RGB")  # phone photos can be stored sideways
@@ -123,7 +155,8 @@ def video_frames(path: Path, every_s: float):
 
 # ------------------------------------------------------------------------------------------ main work
 def prepare(source: Path, out_root: Path, name: str, every_s: float, conf: float, tags: list[str],
-            model: Path) -> dict:
+            model: Path, rotate: list[str] | None = None) -> dict:
+    rules = parse_rotate(rotate or [])
     out = out_root / name
     if out.exists():
         raise FileExistsError(f"{out} exists: choose another --name or delete it")
@@ -141,12 +174,14 @@ def prepare(source: Path, out_root: Path, name: str, every_s: float, conf: float
         return base if ids[base] == 1 else f"{base}_{ids[base]}"
 
     def add(iid: str, kind: str, src: Path, src_sha: str, bgr: np.ndarray, offset_s, reject_reason: str | None,
-            hash_: int) -> None:
+            hash_: int, rotated: str | None = None) -> None:
         brightness, sharpness = quality(bgr)
         h, w = bgr.shape[:2]
         item = dict(id=iid, kind=kind, source=src.name, source_sha256=src_sha, offset_s=offset_s,
                     width=w, height=h, brightness=round(brightness, 1), sharpness=round(sharpness, 1),
                     outing=name, dhash=f"{hash_:016x}")
+        if rotated:
+            item["rotated"] = rotated
         if reject_reason is None and brightness < MIN_BRIGHTNESS:
             reject_reason = f"too dark (brightness {brightness:.0f} < {MIN_BRIGHTNESS})"
         if reject_reason is None and sharpness < MIN_SHARPNESS:
@@ -179,9 +214,14 @@ def prepare(source: Path, out_root: Path, name: str, every_s: float, conf: float
 
     # Photos. WhatsApp removes when and where a photo was taken, so photos cannot be grouped by place: the
     # whole outing is one group, and a train/test split must keep it on one side.
+    used_ids = set()
     for path in photos:
-        bgr = read_photo(path)
-        add(unique(item_id(path, "photo")), "photo", path, sha256_file(path), bgr, None, None, dhash(bgr))
+        bgr, file_id = read_photo(path), item_id(path, "photo")
+        rot = rotation_for(rules, file_id, None)
+        if rot:
+            bgr = cv2.rotate(bgr, ROTATIONS[rot])
+            used_ids.add(file_id)
+        add(unique(file_id), "photo", path, sha256_file(path), bgr, None, None, dhash(bgr), rot)
 
     # Videos: one frame every `every_s` seconds; repeats of the last kept frame (bike stopped) are left out
     for path in videos:
@@ -189,10 +229,14 @@ def prepare(source: Path, out_root: Path, name: str, every_s: float, conf: float
         base = item_id(path, "video")
         last_kept = None
         for offset, frame in video_frames(path, every_s):
+            rot = rotation_for(rules, base, offset)
+            if rot:
+                frame = cv2.rotate(frame, ROTATIONS[rot])
+                used_ids.add(base)
             hash_ = dhash(frame)
             repeat = last_kept is not None and hamming(hash_, last_kept) <= DUPLICATE_BITS
             add(unique(f"{base}_t{offset:06.1f}s"), "video_frame", path, sha, frame, offset,
-                "repeat of the previous kept frame" if repeat else None, hash_)
+                "repeat of the previous kept frame" if repeat else None, hash_, rot)
             if items[-1]["status"] == "to_label":
                 last_kept = hash_
 
@@ -205,13 +249,14 @@ def prepare(source: Path, out_root: Path, name: str, every_s: float, conf: float
         created_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         source_folder=source.name,
         settings=dict(video_every_s=every_s, min_brightness=MIN_BRIGHTNESS, min_sharpness=MIN_SHARPNESS,
-                      duplicate_bits=DUPLICATE_BITS, jpeg_quality=JPEG_QUALITY, tags=tags),
+                      duplicate_bits=DUPLICATE_BITS, jpeg_quality=JPEG_QUALITY, tags=tags, rotate=rotate or []),
         split_rule="one outing is one group: put all of it in training or all of it in testing",
         prelabel_model=dict(file=Path(model).name, sha256=info.sha256, model_version_id=model_version_id,
                             input_size=info.input_size, confidence_threshold=conf, classes=info.class_names),
         labels=[dict(id=i, code=c, name=n, hint=h) for i, (c, n, _, h) in enumerate(LABELS)],
         conditions=CONDITIONS,
         unsupported=unsupported,
+        unused_rotate=sorted({r[0] for r in rules} - used_ids),
         counts=dict(
             sources=len({i["source"] for i in items}),
             to_label=len(kept),
@@ -219,6 +264,7 @@ def prepare(source: Path, out_root: Path, name: str, every_s: float, conf: float
             by_kind={k: Counter(i["status"] for i in items if i["kind"] == k) for k in ("photo", "video_frame")},
             model_boxes=Counter(b["code"] for i in kept for b in i["model_boxes"]),
             frames_with_model_boxes=sum(bool(i["model_boxes"]) for i in kept),
+            rotated=sum(bool(i.get("rotated")) for i in items),
         ),
         items=items,
     )
@@ -292,7 +338,7 @@ figcaption{{font-size:12px;line-height:1.4}} h2{{margin-top:32px}}</style></head
     (out / "preview.html").write_text(page)
 
 
-def main(argv=None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--source", type=Path, required=True, help="folder of photos and videos (read only)")
     ap.add_argument("--name", required=True, help="dataset name, e.g. whatsapp_2026-12-25")
@@ -301,12 +347,20 @@ def main(argv=None) -> int:
     ap.add_argument("--conf", type=float, default=0.25, help="confidence for starting labels (default 0.25, the app's)")
     ap.add_argument("--tags", nargs="*", default=[], choices=CONDITIONS, help="conditions true for every frame, e.g. night")
     ap.add_argument("--model", type=Path, default=DEFAULT_MODEL, help="ONNX model for starting labels (default: the app's)")
+    ap.add_argument("--rotate", action="extend", nargs="+", default=[], metavar="ID[@FROM-TO]=cw|ccw|180",
+                    help="turn sideways frames upright, e.g. vid_20261228_225214@14-42=cw (seconds of that video); "
+                         "give several rules after one --rotate or repeat --rotate")
+    return ap
+
+
+def main(argv=None) -> int:
+    ap = build_parser()
     args = ap.parse_args(argv)
     if args.every <= 0:
         ap.error("--every must be greater than 0")
     try:
         m = prepare(args.source.expanduser(), args.out.expanduser(), args.name, args.every, args.conf, args.tags,
-                    args.model.expanduser())
+                    args.model.expanduser(), args.rotate)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -316,6 +370,10 @@ def main(argv=None) -> int:
     print(f"Model boxes: {dict(c['model_boxes']) or 'none'} in {c['frames_with_model_boxes']} frames")
     pm = m["prelabel_model"]
     print(f"Label Studio prelabel model (Settings -> Annotation -> Prelabeling): {pm['file']} {pm['model_version_id'][:8]}")
+    if c["rotated"]:
+        print(f"Turned upright: {c['rotated']} frames")
+    for u in m["unused_rotate"]:
+        print(f"warning: --rotate {u} matched no photo or video")
     for u in m["unsupported"]:
         print(f"skipped {u}")
     print(f"Output: {args.out.expanduser() / args.name}  (open preview.html in a browser)")
