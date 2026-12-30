@@ -4,7 +4,7 @@
 |----------|--------|--------|
 | [`01_rdd2022_india_baseline.ipynb`](01_rdd2022_india_baseline.ipynb) | v1: YOLO11n and YOLO26n on RDD2022 India (P0) | Done. YOLO11n is the app's model |
 | [`02_rdd2022_all_countries.ipynb`](02_rdd2022_all_countries.ipynb) | YOLO11n on India plus five more RDD2022 countries, compared with v1 on the same India images | Ready to run ([below](#notebook-02-all-rdd2022-countries)) |
-| [`03_night_field_finetune.ipynb`](03_night_field_finetune.ipynb) | v1 fine-tuned with our labelled night frames; scored on night frames it never saw | Ready to run ([below](#notebook-03-night-field-data)) |
+| [`03_night_field_finetune.ipynb`](03_night_field_finetune.ipynb) | v1 fine-tuned with our labelled field frames (night and day); scored on night frames it never saw | Ready to run ([below](#notebook-03-night-field-data)) |
 
 ## Notebook 01: India baseline (P0)
 
@@ -178,15 +178,16 @@ model name and rebuild the app. Bring back the comparison tables from step 5 and
 
 The night test (27 Dec 2026, [ml/eval/evaluate_field.py](../eval/evaluate_field.py)) scored v1 on 103 labelled
 night frames from our own streets: it found **1 of 65 potholes**. v1 has seen only daytime photos.
-[`03_night_field_finetune.ipynb`](03_night_field_finetune.ipynb) fine-tunes v1 with those frames mixed into
-RDD2022 India.
+[`03_night_field_finetune.ipynb`](03_night_field_finetune.ipynb) fine-tunes v1 with our labelled field frames (night
+outings, and daytime outings from the same streets) mixed into RDD2022 India. The first run (27 Dec, three night
+outings) found 7 of those 65 potholes on outings it had not seen, and its app model became the app's model.
 
 | Setting | Value | Why |
 |---------|-------|-----|
 | Day data | RDD2022 India, v1's split exactly | Keeps daytime skill; validation stays India val, as in v1 |
-| Night data | Every labelled night frame, each listed 5 times (`FIELD_REPEAT`) | About 100 frames would vanish among 6,140 day images |
+| Field data | Every labelled field frame, night and day, each listed 5 times (`FIELD_REPEAT`) | A few hundred frames would vanish among 6,140 RDD images. An outing counts as night when most of its frames carry the `night` condition |
 | Start | v1's weights, 25 epochs, SGD at learning rate 0.005 | Fine-tuning: faster, and keeps what v1 learned |
-| Check models | One per outing, with that outing held out | Frames from one outing look alike, so an outing is all in training or all in testing. Together the held-out outings cover every labelled pothole, so the result compares with v1's 1 of 65 |
+| Check models | One per night outing, with that outing held out; daytime outings always train (`HOLD_OUT`: `"night"`, `"all"` or a list of outings) | Frames from one outing look alike, so an outing is all in training or all in testing. The first three night outings hold the same 65 potholes, so their rows compare with the first run's 7 of 65 and v1's 1 of 65 |
 | App model | Trained on every outing | The candidate for the phone; its night score is estimated by the check models |
 | Simulated night (`NIGHT_SIM`) | 30% of the day training photos added again with a night look ([night_sim.py](night_sim.py)); 0 turns it off | Real night frames are few. Measured on our night frames, the phone records them about as bright as by day (auto exposure), with a dark sky, light pooled on the road, lamp colour, haze and soft detail, so the copies imitate that rather than just darkening. Nothing moves, so labels stay valid. It cannot make oncoming glare or wet reflections |
 
@@ -195,24 +196,26 @@ RDD2022 India.
 1. On the Mac, export the labels (`ml/labelling/export_labels.py`), then pack them with people blurred:
 
    ```bash
-   ml/.venv/bin/python ml/labelling/pack_field_data.py ~/Downloads/roadai_field/whatsapp_2026-12-25 \
-       ~/Downloads/roadai_field/whatsapp_tiles_2026-12-25 ~/Downloads/roadai_field/whatsapp_2026-12-27
+   F=~/Downloads/roadai_field
+   ml/.venv/bin/python ml/labelling/pack_field_data.py $F/whatsapp_2026-12-25 $F/whatsapp_tiles_2026-12-25 \
+       $F/whatsapp_2026-12-27 $F/whatsapp_night_2026-12-28 $F/whatsapp_day_2026-12-27 --blur <areas>
    ```
 
    Number plates are not labelled, so they are blurred only where you say: `--blur <frame id>=x1,y1,x2,y2` (percent
-   of the image), or leave a frame out with `--exclude <frame id>`.
+   of the image), or leave a frame out with `--exclude <frame id>`. Several areas can follow one `--blur`, or repeat
+   `--blur`.
 2. Upload `~/Downloads/roadai_field/upload/roadai_field_<date>.zip` to `MyDrive/roadai-live/field/` (do not unzip).
 3. Upload the notebook to Colab, choose a **T4 GPU**, **Run all**. It reuses `raw/India.zip`, v1's split lists and
    v1's weights from `MyDrive/roadai-live/`, like notebook 02.
 
 Expect about 15 minutes of data preparation, then about 45 minutes per model (35 with `NIGHT_SIM = 0`): about
-3 hours for three check models and the app model. If Colab disconnects, **Run all** again: finished models are skipped and an interrupted
+4 hours for four night check models and the app model. If Colab disconnects, **Run all** again: finished models are skipped and an interrupted
 one resumes.
 
 ```text
 roadai-live/
 ├── field/roadai_field_<date>.zip         # you upload this
-├── datasets/rdd2022-india-field_<date>[-sim30]-4cls-v1/manifest.json   # DatasetVersion: day lists, night pack, runs
+├── datasets/rdd2022-india-field_<date>[-sim30]-4cls-v1/manifest.json   # DatasetVersion: day lists, field pack, runs
 ├── runs/yolo11n_…_holdout-<outing>/, …_all-outings/            # checkpoints and curves
 └── export_night/ or export_night_sim30/  # what you download to the Mac; each NIGHT_SIM setting has its own
     ├── yolo11n_<model>_best.pt, yolo11n_<model>_model_card.json
@@ -222,9 +225,9 @@ roadai-live/
 
 ### After training
 
-Step 5 prints two tables: **potholes found** on the held-out outings (check models vs v1, with the number of boxes
-drawn, to spot false alarms) and the **India test** score at 416 px for every model. With simulated night on, both
-tables also show the same models trained without it (`no sim`), if that earlier run is on Drive. Step 7 prints the
+Step 5 prints three tables: **potholes found** and **cracks along the road (D00) found** on the held-out outings
+(check models vs v1, with the number of boxes drawn, to spot false alarms) and the **India test** score at 416 px
+for every model. With simulated night on, the tables also show the same models trained without it (`no sim`), if that earlier run is on Drive. Step 7 prints the
 Mac commands with this run's names: export each model to ONNX at 416 px into `onnx/` inside the downloaded export
 folder (for example `~/Downloads/export_night_sim30/onnx/`), score each check
 model with `ml/eval/evaluate_field.py` on the original frames of the outing it never saw, and score the app model

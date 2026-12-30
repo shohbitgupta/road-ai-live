@@ -279,6 +279,13 @@ class PackTest(unittest.TestCase):
         with self.assertRaises(pack_field_data.PackError):
             pack_field_data.pack([self.ds], self.root / "pack.zip")
 
+    def test_repeated_blur_and_exclude_keep_every_value(self):
+        args = pack_field_data.build_parser().parse_args(
+            ["outing", "--blur", "a=1,2,3,4", "b=5,6,7,8", "--exclude", "x", "--blur", "c=0,0,9,9", "--exclude", "y"])
+        self.assertEqual(args.blur, ["a=1,2,3,4", "b=5,6,7,8", "c=0,0,9,9"])
+        self.assertEqual(args.exclude, ["x", "y"])
+        self.assertEqual(sorted(pack_field_data.parse_blur(args.blur)), ["a", "b", "c"])
+
 
 class RotateTest(unittest.TestCase):
     """--rotate: frames from a phone turned while recording are turned upright before the model sees them."""

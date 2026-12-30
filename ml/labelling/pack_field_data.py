@@ -177,14 +177,21 @@ def pack(outings: list[Path], out: Path, exclude: set[str] = frozenset(),
     return manifest
 
 
-def main(argv=None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("outings", nargs="+", type=Path, help="outing folders, after export_labels.py")
-    ap.add_argument("--blur", nargs="*", default=[], metavar="ID=X1,Y1,X2,Y2",
-                    help="also blur this area of this frame (percent of the image), e.g. a number plate")
-    ap.add_argument("--exclude", nargs="*", default=[], help="frame ids to leave out, e.g. a readable number plate")
+    # extend: a repeated --blur or --exclude adds to the list instead of replacing it (a lost area is a plate left readable)
+    ap.add_argument("--blur", action="extend", nargs="+", default=[], metavar="ID=X1,Y1,X2,Y2",
+                    help="also blur this area of this frame (percent of the image), e.g. a number plate; "
+                         "give several after one --blur or repeat --blur")
+    ap.add_argument("--exclude", action="extend", nargs="+", default=[],
+                    help="frame ids to leave out, e.g. a readable number plate")
     ap.add_argument("--out", type=Path, help="zip to write (default: <outings' parent>/upload/roadai_field_<date>.zip)")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
     outings = [o.expanduser().resolve() for o in args.outings]
     if len({o.name for o in outings}) != len(outings):
         print("error: the same outing is listed twice", file=sys.stderr)
